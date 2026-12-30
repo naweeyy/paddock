@@ -5,7 +5,7 @@ import { homePath } from "./format";
 import { ConsolePane } from "./ConsolePane";
 import { FX_CHANNEL } from "./deployLines";
 import { DiffPane } from "./DiffPane";
-import { ResourcesPane } from "./ResourcesPane";
+import { ResourcesPage } from "./ResourcesPage";
 import { ServerPower, usePower } from "./ServerPower";
 import { SourceControl, type Selection } from "./SourceControl";
 import { runText } from "./state";
@@ -204,14 +204,14 @@ export function ProjectView({ project, compared, pc, server, runs, console, onRe
         </div>
       )}
       {tab === "resources" && (
-        <div className="min-h-0 flex-1 @container">
-          <ResourcesPane
+        <div className="min-h-0 flex-1">
+          <ResourcesPage
             server={server}
             connected={pc?.connected ?? false}
-            selected={null}
-            onSelect={(name) => {
+            project={path}
+            onConsole={(name) => {
               setFocus(name);
-              if (name) setTab("console");
+              setTab("console");
             }}
           />
         </div>

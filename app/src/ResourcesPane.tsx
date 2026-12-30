@@ -222,7 +222,7 @@ function Row({
 }
 
 /** The bridge's messages (English, shared with the CLI), in the app's language. */
-function frResourceMessage(message: string | undefined, state: string): string {
+export function frResourceMessage(message: string | undefined, state: string): string {
   if (!message || /^resource is \w+ \(see the console\)$/.test(message)) {
     return `${STATE_LABEL[state] ?? state} après la commande : voir la console`;
   }
@@ -231,7 +231,7 @@ function frResourceMessage(message: string | undefined, state: string): string {
   return message;
 }
 
-const STATE_LABEL: Record<string, string> = {
+export const STATE_LABEL: Record<string, string> = {
   started: "démarrée",
   stopped: "arrêtée",
   uninitialized: "arrêtée",
@@ -242,7 +242,7 @@ const STATE_LABEL: Record<string, string> = {
 };
 
 /** `resources/[qb]/[jobs]/qb-police` → `[qb]/[jobs]`; directly under resources/ → `resources`. */
-function category(path: string): string {
+export function category(path: string): string {
   const parts = path.split("/").filter(Boolean);
   const from = parts.findIndex((p) => p.toLowerCase() === "resources");
   const middle = parts.slice(from + 1, -1);

@@ -73,6 +73,20 @@ fn open_at(app: &AppHandle, file: &Path, line: u32) -> UiResult<()> {
         .map_err(|e| UiError::new("error", e.to_string()))
 }
 
+/// Show a resource's folder of this Mac in the Finder.
+#[tauri::command]
+pub fn reveal_resource(app: AppHandle, project: String, resource: String) -> UiResult<()> {
+    let Some(dir) = resource_dir(Path::new(&project), &resource) else {
+        return Err(UiError::new(
+            "error",
+            format!("{resource} n'est pas dans le dossier resources de ce Mac"),
+        ));
+    };
+    app.opener()
+        .reveal_item_in_dir(&dir)
+        .map_err(|e| UiError::new("error", e.to_string()))
+}
+
 #[tauri::command]
 pub fn open_script(
     app: AppHandle,

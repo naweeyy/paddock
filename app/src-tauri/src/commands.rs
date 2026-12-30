@@ -334,18 +334,72 @@ pub async fn resource_action(
     resource: String,
     verb: String,
 ) -> UiResult<paddock_core::proto::ResourceResult> {
-    use paddock_core::proto::{ResourceCommand, ResourceVerb};
-    let verb = match verb.as_str() {
+    use paddock_core::proto::ResourceCommand;
+    let verb = verb_of(&verb)?;
+    let entry = state.home().pc()?;
+    Ok(conn::open(&entry, &home::client_name())
+        .await?
+        .resource_command(&server, ResourceCommand { verb, resource })
+        .await?)
+}
+
+fn verb_of(verb: &str) -> UiResult<paddock_core::proto::ResourceVerb> {
+    use paddock_core::proto::ResourceVerb;
+    Ok(match verb {
         "start" => ResourceVerb::Start,
         "stop" => ResourceVerb::Stop,
         "restart" => ResourceVerb::Restart,
         "ensure" => ResourceVerb::Ensure,
         other => return Err(UiError::new("error", format!("unknown verb {other}"))),
-    };
+    })
+}
+
+/// The same command on several resources, one after the other.
+#[tauri::command]
+pub async fn resource_batch(
+    state: State<'_, AppState>,
+    server: String,
+    resources: Vec<String>,
+    verb: String,
+) -> UiResult<Vec<paddock_core::proto::ResourceResult>> {
+    use paddock_core::proto::ResourceCommand;
+    let verb = verb_of(&verb)?;
+    let commands = resources
+        .into_iter()
+        .map(|resource| ResourceCommand { verb, resource })
+        .collect();
     let entry = state.home().pc()?;
     Ok(conn::open(&entry, &home::client_name())
         .await?
-        .resource_command(&server, ResourceCommand { verb, resource })
+        .resource_commands(&server, commands)
+        .await?)
+}
+
+/// What the server's server.cfg starts with the server.
+#[tauri::command]
+pub async fn resource_startup(
+    state: State<'_, AppState>,
+    server: String,
+) -> UiResult<Vec<paddock_core::proto::StartupEntry>> {
+    let entry = state.home().pc()?;
+    Ok(conn::open(&entry, &home::client_name())
+        .await?
+        .startup(&server)
+        .await?)
+}
+
+/// Start a resource with the server or not (Paddock's block of server.cfg).
+#[tauri::command]
+pub async fn resource_set_startup(
+    state: State<'_, AppState>,
+    server: String,
+    resource: String,
+    on: bool,
+) -> UiResult<Vec<paddock_core::proto::StartupEntry>> {
+    let entry = state.home().pc()?;
+    Ok(conn::open(&entry, &home::client_name())
+        .await?
+        .set_startup(&server, &resource, on)
         .await?)
 }
 

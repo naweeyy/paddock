@@ -215,6 +215,20 @@ export interface ResourceInfo {
   path: string;
   version?: string;
   description?: string;
+  author?: string;
+  /** As the manifest declares them; `/server:5181`-style requirements included. */
+  dependencies?: string[];
+}
+
+/** A line of server.cfg (or a file it runs with `exec`) that starts or stops resources. */
+export interface StartupEntry {
+  /** A resource, or a category such as `[qb]`. */
+  target: string;
+  verb: "ensure" | "start" | "stop" | string;
+  file: string;
+  line: number;
+  /** In Paddock's block, so Paddock can take it out. */
+  managed: boolean;
 }
 
 export type ResourceVerb = "start" | "stop" | "restart" | "ensure";
@@ -321,6 +335,12 @@ export const api = {
   resourceAction: (server: string, resource: string, verb: ResourceVerb) =>
     invoke<ResourceResult>("resource_action", { server, resource, verb }),
   serverAction: (server: string, action: ServerAction) => invoke<void>("server_action", { server, action }),
+  resourceBatch: (server: string, resources: string[], verb: ResourceVerb) =>
+    invoke<ResourceResult[]>("resource_batch", { server, resources, verb }),
+  startup: (server: string) => invoke<StartupEntry[]>("resource_startup", { server }),
+  setStartup: (server: string, resource: string, on: boolean) =>
+    invoke<StartupEntry[]>("resource_set_startup", { server, resource, on }),
+  revealResource: (project: string, resource: string) => invoke<void>("reveal_resource", { project, resource }),
   consoleCommand: (server: string, line: string) => invoke<void>("console_command", { server, line }),
   /** Open `file` of `resource` at `line`, in the project's folder on this Mac. */
   openScript: (project: string, resource: string, file: string, line: number) =>
