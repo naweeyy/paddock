@@ -97,6 +97,16 @@ fn default_source() -> PathBuf {
     PathBuf::from(".")
 }
 
+/// What the app lets the user change in `.paddock.toml`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {
+    pub source: String,
+    pub exclude: Vec<String>,
+    pub before_push: Vec<String>,
+    pub restart: RestartMode,
+    pub resources: Vec<String>,
+}
+
 /// What the last sync left behind, per server.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SyncRecord {
@@ -210,6 +220,83 @@ resources = []
         Self::load(root)
     }
 
+    pub fn settings(&self) -> Settings {
+        Settings {
+            source: self.config.sync.source.to_string_lossy().into_owned(),
+            exclude: self.config.sync.exclude.clone(),
+            before_push: self.config.hooks.before_push.clone(),
+            restart: self.config.fivem.restart,
+            resources: self.config.fivem.resources.clone(),
+        }
+    }
+
+    /// Write `s` into `.paddock.toml`, keeping its comments, once checked.
+    pub fn save_settings(&mut self, s: &Settings) -> anyhow::Result<()> {
+        let source = Path::new(s.source.trim());
+        if source.as_os_str().is_empty()
+            || source.components().any(|c| {
+                !matches!(
+                    c,
+                    std::path::Component::Normal(_) | std::path::Component::CurDir
+                )
+            })
+        {
+            bail!(
+                "the folder to send must be inside the project: {:?}",
+                s.source
+            );
+        }
+        if !self.root.join(source).is_dir() {
+            bail!("{} is not a folder of the project", source.display());
+        }
+        if let Some(bad) = s
+            .resources
+            .iter()
+            .find(|r| !paddock_core::proto::valid_resource_name(r))
+        {
+            bail!("invalid resource name {bad:?}");
+        }
+        let path = self.root.join(CONFIG_FILE);
+        let text = std::fs::read_to_string(&path)
+            .with_context(|| format!("cannot read {}", path.display()))?;
+        let mut doc: toml_edit::DocumentMut = text
+            .parse()
+            .with_context(|| format!("invalid {}", path.display()))?;
+        for table in ["sync", "hooks", "fivem"] {
+            if !doc.contains_table(table) {
+                doc[table] = toml_edit::table();
+            }
+        }
+        let list = |v: &[String]| {
+            toml_edit::value(
+                v.iter()
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+                    .collect::<toml_edit::Array>(),
+            )
+        };
+        doc["sync"]["source"] = toml_edit::value(source.to_string_lossy().as_ref());
+        doc["sync"]["exclude"] = list(&s.exclude);
+        doc["hooks"]["before_push"] = list(&s.before_push);
+        doc["fivem"]["restart"] = toml_edit::value(match s.restart {
+            RestartMode::Ensure => "ensure",
+            RestartMode::Restart => "restart",
+            RestartMode::None => "none",
+        });
+        doc["fivem"]["resources"] = list(&s.resources);
+        let new_text = doc.to_string();
+        let config: ProjectConfig = toml::from_str(&new_text)?;
+        let candidate = Self {
+            root: self.root.clone(),
+            config,
+        };
+        candidate.filter()?;
+        paddock_core::fsutil::write_atomic(&path, new_text.as_bytes())
+            .with_context(|| format!("cannot write {}", path.display()))?;
+        *self = candidate;
+        Ok(())
+    }
+
     pub fn source_dir(&self) -> PathBuf {
         self.root.join(&self.config.sync.source)
     }
@@ -284,4 +371,43 @@ resources = []
 
 fn toml_str(s: &str) -> String {
     toml::Value::String(s.to_string()).to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settings_are_saved_with_the_comments() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("dist")).unwrap();
+        let mut p = Project::init(dir.path(), "sandbox", None).unwrap();
+        let mut s = p.settings();
+        assert_eq!(s.restart, RestartMode::Ensure);
+        s.source = "dist".into();
+        s.exclude = vec!["node_modules/".into(), " ".into()];
+        s.before_push = vec!["npm run build".into()];
+        s.restart = RestartMode::Restart;
+        s.resources = vec!["myjob".into()];
+        p.save_settings(&s).unwrap();
+
+        let text = std::fs::read_to_string(dir.path().join(CONFIG_FILE)).unwrap();
+        assert!(text.contains("# Folder to send, relative to this file."));
+        let back = Project::load(dir.path()).unwrap().settings();
+        assert_eq!(back.source, "dist");
+        assert_eq!(back.exclude, vec!["node_modules/"]);
+        assert_eq!(back.before_push, vec!["npm run build"]);
+        assert_eq!(back.restart, RestartMode::Restart);
+        assert_eq!(back.resources, vec!["myjob"]);
+
+        for bad in ["../elsewhere", "/tmp", "missing"] {
+            let mut b = back.clone();
+            b.source = bad.into();
+            assert!(p.save_settings(&b).is_err(), "{bad}");
+        }
+        let mut b = back.clone();
+        b.resources = vec!["bad name".into()];
+        assert!(p.save_settings(&b).is_err());
+        assert_eq!(Project::load(dir.path()).unwrap().settings(), back);
+    }
 }
