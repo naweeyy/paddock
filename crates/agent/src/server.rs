@@ -351,6 +351,11 @@ impl Agent {
                 }
             }
         });
+        crate::perf::start(
+            self.shared.config.servers.clone(),
+            self.shared.runtime.clone(),
+            self.shared.bridges.clone(),
+        );
         let bridges = self.shared.bridges.clone();
         tokio::spawn(async move {
             if let Err(e) = bridge::serve(bridges, self.bridge_listener).await {
@@ -855,6 +860,32 @@ async fn dispatch(
             })
             .await?;
             ok(Response::Startup { entries })
+        }
+        Request::Perf { server } => {
+            let (_, bridge) = shared.target(&server)?;
+            let (samples, hitches) = bridge.perf.snapshot();
+            let (cpus, memory) = blocking(|| Ok(crate::perf::machine())).await?;
+            ok(Response::Perf {
+                samples,
+                hitches,
+                cpus,
+                memory,
+            })
+        }
+        Request::Diagnose { server } => {
+            let (cfg, bridge) = shared.server_config(&server)?;
+            let sh = shared.clone();
+            let checks = blocking(move || {
+                let seen = sh.observe(&cfg);
+                Ok(crate::diagnose::run(
+                    &cfg,
+                    &bridge,
+                    &seen,
+                    sh.config.bridge_listen,
+                ))
+            })
+            .await?;
+            ok(Response::Diagnosis { checks })
         }
         Request::SetStartup {
             server,

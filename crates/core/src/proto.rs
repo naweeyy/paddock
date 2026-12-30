@@ -113,6 +113,14 @@ pub enum Request {
     Startup {
         server: String,
     },
+    /// The last minutes of a server's tick time and process usage, and its hitches.
+    Perf {
+        server: String,
+    },
+    /// Check what a server needs to work with Paddock.
+    Diagnose {
+        server: String,
+    },
     /// Start a resource with the server or not, through Paddock's block of
     /// server.cfg. Answered with the new [`Response::Startup`].
     SetStartup {
@@ -216,6 +224,17 @@ pub enum Response {
     },
     Startup {
         entries: Vec<StartupEntry>,
+    },
+    Perf {
+        samples: Vec<PerfSample>,
+        hitches: Vec<Hitch>,
+        /// Logical processors of the PC.
+        cpus: u32,
+        /// Memory of the PC, in bytes.
+        memory: u64,
+    },
+    Diagnosis {
+        checks: Vec<Check>,
     },
     /// Console lines; in follow mode the agent sends one of these per batch, and an
     /// empty one now and then as a heartbeat.
@@ -377,6 +396,53 @@ pub struct CfgVersion {
     /// When it was replaced, in Unix milliseconds.
     pub saved_ms: u64,
     pub size: u64,
+}
+
+/// One second of a server's activity. Missing values were not measurable then.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PerfSample {
+    /// Unix milliseconds at the end of the second.
+    pub ts_ms: u64,
+    /// Average and longest time between two ticks of the server's scripts, as
+    /// measured by paddock-bridge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tick_avg_ms: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tick_max_ms: Option<f32>,
+    /// CPU used by the server's FXServer processes (txAdmin included), in percent
+    /// of the whole PC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<f32>,
+    /// Their resident memory, in bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<u64>,
+}
+
+/// A "thread hitch warning" printed by FXServer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hitch {
+    pub ts_ms: u64,
+    /// `server`, `network`, `sync`…
+    pub thread: String,
+    pub ms: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckStatus {
+    Ok,
+    Warn,
+    Fail,
+}
+
+/// One diagnostic check, in English; `id` lets the app word it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Check {
+    pub id: String,
+    pub status: CheckStatus,
+    /// What was found: a path, a port, a process…
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
 }
 
 /// A line of server.cfg, or of a file it runs with `exec`, that starts or stops

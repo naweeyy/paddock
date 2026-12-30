@@ -88,6 +88,7 @@ pub struct Bridge {
     /// The server was started by paddock: its console comes from FXServer's own
     /// output, which is complete, so the bridge's copy is ignored.
     process_output: std::sync::atomic::AtomicBool,
+    pub perf: crate::perf::Perf,
 }
 
 pub fn now_ms() -> u64 {
@@ -160,6 +161,34 @@ pub fn install(
         true,
     )?;
     Ok(dir)
+}
+
+/// What differs from what [`install`] would write, if anything.
+pub fn install_problem(data: &Path, bridge_listen: SocketAddr, token: &str) -> Option<String> {
+    let dir = bridge_dir(data);
+    for (name, content) in [
+        ("fxmanifest.lua", BRIDGE_MANIFEST),
+        ("server.lua", BRIDGE_SERVER),
+    ] {
+        match std::fs::read(dir.join(name)) {
+            Ok(c) if c == content.as_bytes() => {}
+            Ok(_) => return Some(format!("{name} is outdated")),
+            Err(_) => return Some(format!("{name} is missing")),
+        }
+    }
+    let config: Option<Value> = std::fs::read(dir.join("config.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok());
+    let Some(config) = config else {
+        return Some("config.json is missing or invalid".into());
+    };
+    let url = format!("http://127.0.0.1:{}", bridge_listen.port());
+    if config.get("url").and_then(Value::as_str) != Some(url.as_str())
+        || config.get("token").and_then(Value::as_str) != Some(token)
+    {
+        return Some("config.json does not match this agent".into());
+    }
+    None
 }
 
 /// Does this server.cfg start the bridge?
@@ -380,7 +409,12 @@ impl Bridge {
             state: Mutex::new(State_::default()),
             console,
             process_output: Default::default(),
+            perf: Default::default(),
         })
+    }
+
+    pub(crate) fn token(&self) -> &str {
+        &self.token
     }
 
     /// Take the console from FXServer's output (`true`) or from the bridge.
@@ -391,6 +425,7 @@ impl Bridge {
 
     /// Add a console line that did not come through the bridge.
     pub fn push_line(&self, line: ConsoleLine) {
+        self.perf.note_line(line.ts_ms, &line.message);
         let mut st = self.state.lock().unwrap();
         Self::keep(&mut st, &self.console, line);
     }
@@ -582,9 +617,15 @@ impl Bridge {
                         channel: channel.clone(),
                         message: part.to_string(),
                     };
+                    self.perf.note_line(line.ts_ms, &line.message);
                     Self::keep(&mut st, &self.console, line);
                 }
             }
+        }
+        if let Some(t) = body.get("tick") {
+            let num = |k: &str| t.get(k).and_then(Value::as_f64).unwrap_or(0.0);
+            self.perf
+                .add_ticks(num("s"), num("n").max(0.0) as u64, num("m"));
         }
         // Sent when it changes, and now and then (an empty table may come as `{}`).
         if let Some(list) = body.get("resources") {

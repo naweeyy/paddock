@@ -235,6 +235,14 @@ impl Runtime {
         pids
     }
 
+    /// The processes of a server's FXServer.exe, txAdmin included.
+    pub fn pids(&self, s: &ServerConfig) -> Vec<u32> {
+        s.fxserver
+            .as_ref()
+            .map(|exe| self.processes_of(exe))
+            .unwrap_or_default()
+    }
+
     /// Which of `pids` still run. By id only: reading a process's command line
     /// can fail for a moment, its id cannot.
     fn still_running(&self, pids: &[u32]) -> Vec<u32> {

@@ -10,8 +10,8 @@ use tokio_rustls::client::TlsStream;
 
 use paddock_core::manifest::Hash;
 use paddock_core::proto::{
-    self, CfgVersion, RemoteError, Request, ResourceCommand, ResourceInfo, ResourceResult,
-    Response, ServerInfo, StartupEntry,
+    self, CfgVersion, Check, Hitch, PerfSample, RemoteError, Request, ResourceCommand,
+    ResourceInfo, ResourceResult, Response, ServerInfo, StartupEntry,
 };
 use paddock_core::tls::{self, CertPolicy};
 use paddock_core::{DEFAULT_PORT, PROTOCOL_VERSION, pair};
@@ -236,6 +236,37 @@ impl Session {
         match self.conn.request(&req, &[]).await?.0 {
             Response::CfgText { text } => Ok(text),
             other => bail!("unexpected response to cfg version: {other:?}"),
+        }
+    }
+
+    /// The last minutes of a server's activity: samples, hitches, the PC's
+    /// processors and memory.
+    pub async fn perf(
+        &mut self,
+        server: &str,
+    ) -> anyhow::Result<(Vec<PerfSample>, Vec<Hitch>, u32, u64)> {
+        let req = Request::Perf {
+            server: server.to_string(),
+        };
+        match self.conn.request(&req, &[]).await?.0 {
+            Response::Perf {
+                samples,
+                hitches,
+                cpus,
+                memory,
+            } => Ok((samples, hitches, cpus, memory)),
+            other => bail!("unexpected response to perf: {other:?}"),
+        }
+    }
+
+    /// Check what a server needs to work with Paddock.
+    pub async fn diagnose(&mut self, server: &str) -> anyhow::Result<Vec<Check>> {
+        let req = Request::Diagnose {
+            server: server.to_string(),
+        };
+        match self.conn.request(&req, &[]).await?.0 {
+            Response::Diagnosis { checks } => Ok(checks),
+            other => bail!("unexpected response to diagnose: {other:?}"),
         }
     }
 

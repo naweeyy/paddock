@@ -1,6 +1,6 @@
 -- paddock-bridge: polls the paddock agent on 127.0.0.1, runs the resource and console
 -- commands it asks for, disconnects the players before the agent stops the server,
--- forwards the console and reports the resources.
+-- forwards the console, reports the resources and how long the server's ticks take.
 -- server.cfg must ensure it and let it run commands with add_ace.
 
 local RESOURCE = GetCurrentResourceName()
@@ -195,6 +195,23 @@ local function resourcesDue()
     return nil
 end
 
+-- Time between two ticks of this resource's scheduler, summed until the next poll.
+local tickSum, tickCount, tickMax = 0, 0, 0
+CreateThread(function()
+    local last = GetGameTimer()
+    while true do
+        Wait(0)
+        local now = GetGameTimer()
+        local dt = now - last
+        last = now
+        tickSum = tickSum + dt
+        tickCount = tickCount + 1
+        if dt > tickMax then
+            tickMax = dt
+        end
+    end
+end)
+
 local inFlight = false
 local inFlightSince = 0
 CreateThread(function()
@@ -208,7 +225,11 @@ CreateThread(function()
             inFlightSince = GetGameTimer()
             local sentResults = results
             local ok, resources = pcall(resourcesDue)
-            local payload = json.encode({ lines = lines, results = sentResults, resources = ok and resources or nil })
+            local tick = { s = tickSum, n = tickCount, m = tickMax }
+            tickSum, tickCount, tickMax = 0, 0, 0
+            local payload = json.encode({
+                lines = lines, results = sentResults, resources = ok and resources or nil, tick = tick,
+            })
             lines, results = {}, {}
             PerformHttpRequest(SYNC_URL, function(status, body)
                 if status == 401 then
