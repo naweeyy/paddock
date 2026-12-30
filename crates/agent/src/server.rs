@@ -502,6 +502,36 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| AgentError::new(ErrorCode::Internal, e.to_string()))?
 }
 
+fn server_data(shared: &Shared, server: &str) -> Result<std::path::PathBuf, AgentError> {
+    shared.target(server)?;
+    shared
+        .config
+        .server(server)
+        .map(|c| c.data.clone())
+        .ok_or_else(|| AgentError::new(ErrorCode::UnknownServer, format!("no server {server:?}")))
+}
+
+/// Each resource with what its manifest on this PC declares.
+fn with_manifests(
+    data: &std::path::Path,
+    mut list: Vec<paddock_core::proto::ResourceInfo>,
+) -> Vec<paddock_core::proto::ResourceInfo> {
+    for r in &mut list {
+        let rel = std::path::Path::new(&r.path);
+        if r.path.is_empty()
+            || !rel
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+        {
+            continue;
+        }
+        let m = crate::fxmanifest::read(&data.join(rel));
+        r.author = m.author;
+        r.dependencies = m.dependencies;
+    }
+    list
+}
+
 async fn dispatch(
     shared: &Arc<Shared>,
     session: &mut Session,
@@ -765,11 +795,42 @@ async fn dispatch(
         }
         Request::ResourceList { server } => {
             let (_, bridge) = shared.target(&server)?;
-            let list = bridge.resources();
+            let data = server_data(shared, &server)?;
+            let list = match bridge.resources() {
+                Some(list) => Some(blocking(move || Ok(with_manifests(&data, list))).await?),
+                None => None,
+            };
             ok(Response::ResourceList {
                 reported: list.is_some(),
                 resources: list.unwrap_or_default(),
             })
+        }
+        Request::Startup { server } => {
+            let data = server_data(shared, &server)?;
+            let entries = blocking(move || {
+                bridge::startup_entries(&data)
+                    .map_err(|e| AgentError::new(ErrorCode::Io, format!("{e:#}")))
+            })
+            .await?;
+            ok(Response::Startup { entries })
+        }
+        Request::SetStartup {
+            server,
+            resource,
+            on,
+        } => {
+            let data = server_data(shared, &server)?;
+            let lock = shared.server_lock(&server);
+            let _guard = lock.lock().await;
+            let r = resource.clone();
+            let entries = blocking(move || {
+                bridge::set_startup(&data, &r, on)
+                    .and_then(|()| bridge::startup_entries(&data))
+                    .map_err(|e| AgentError::new(ErrorCode::BadRequest, format!("{e:#}")))
+            })
+            .await?;
+            info!(%server, %resource, on, "startup changed in server.cfg");
+            ok(Response::Startup { entries })
         }
         Request::Command { server, line } => {
             let (_, bridge) = shared.target(&server)?;

@@ -94,6 +94,17 @@ pub enum Request {
     ResourceList {
         server: String,
     },
+    /// What server.cfg starts when the server starts.
+    Startup {
+        server: String,
+    },
+    /// Start a resource with the server or not, through Paddock's block of
+    /// server.cfg. Answered with the new [`Response::Startup`].
+    SetStartup {
+        server: String,
+        resource: String,
+        on: bool,
+    },
     /// Run one line in a server's console, as if typed there. Its output comes
     /// with the console.
     Command {
@@ -180,6 +191,9 @@ pub enum Response {
         resources: Vec<ResourceInfo>,
     },
     CommandSent,
+    Startup {
+        entries: Vec<StartupEntry>,
+    },
     /// Console lines; in follow mode the agent sends one of these per batch, and an
     /// empty one now and then as a heartbeat.
     Console {
@@ -326,6 +340,26 @@ pub struct ResourceInfo {
     pub version: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author: Option<String>,
+    /// As its manifest declares them, requirements such as `/server:5181` included.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dependencies: Vec<String>,
+}
+
+/// A line of server.cfg, or of a file it runs with `exec`, that starts or stops
+/// resources when the server starts.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartupEntry {
+    /// A resource, or a category such as `[qb]`.
+    pub target: String,
+    /// ensure, start or stop.
+    pub verb: String,
+    /// Relative to the server's data folder, `/`-separated.
+    pub file: String,
+    pub line: u32,
+    /// In Paddock's block of server.cfg, so Paddock can take it out.
+    pub managed: bool,
 }
 
 /// One line of the server console.

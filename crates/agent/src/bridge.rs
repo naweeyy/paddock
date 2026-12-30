@@ -27,7 +27,7 @@ use tokio::sync::{broadcast, oneshot};
 
 use paddock_core::proto::{
     ConsoleLine, ErrorCode, ResourceCommand, ResourceInfo, ResourceResult, ResourceVerb,
-    valid_resource_name,
+    StartupEntry, valid_resource_name,
 };
 
 use crate::store::AgentError;
@@ -189,9 +189,10 @@ pub fn cfg_lines() -> Vec<String> {
 /// Returns whether the file was written.
 pub fn write_cfg_block(data: &Path) -> anyhow::Result<bool> {
     let (mut lines, eol) = read_cfg(data)?;
-    let wanted = cfg_lines();
+    let mut wanted = cfg_lines();
     match block_range(&lines)? {
         Some((begin, end)) => {
+            wanted.extend(managed_lines(&lines[begin + 1..end]));
             if lines[begin + 1..end] == wanted[..] {
                 return Ok(false);
             }
@@ -227,6 +228,118 @@ pub fn remove_cfg_block(data: &Path) -> anyhow::Result<bool> {
     lines.drain(begin..=end);
     write_cfg(data, &lines, eol)?;
     Ok(true)
+}
+
+/// The `ensure` lines Paddock keeps in its block for resources started with the server.
+fn managed_lines(block: &[String]) -> Vec<String> {
+    block
+        .iter()
+        .filter(|l| {
+            let mut words = l.split_whitespace();
+            words.next() == Some("ensure") && words.next().is_some_and(|r| r != BRIDGE_NAME)
+        })
+        .map(|l| l.trim().to_string())
+        .collect()
+}
+
+/// What starts or stops resources when the server starts: server.cfg and the
+/// files it runs with `exec`, in order.
+pub fn startup_entries(data: &Path) -> anyhow::Result<Vec<StartupEntry>> {
+    let (lines, _) = read_cfg(data)?;
+    let block = block_range(&lines)?;
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    scan_cfg(data, "server.cfg", &lines, block, &mut out, &mut seen, 0);
+    Ok(out)
+}
+
+fn scan_cfg(
+    data: &Path,
+    file: &str,
+    lines: &[String],
+    block: Option<(usize, usize)>,
+    out: &mut Vec<StartupEntry>,
+    seen: &mut std::collections::HashSet<String>,
+    depth: usize,
+) {
+    seen.insert(file.to_lowercase());
+    for (i, raw) in lines.iter().enumerate() {
+        let mut words = raw.split_whitespace();
+        let (Some(verb), Some(arg)) = (words.next(), words.next()) else {
+            continue;
+        };
+        let verb = verb.to_lowercase();
+        let arg = arg.trim_matches('"');
+        match verb.as_str() {
+            "ensure" | "start" | "stop" if arg != BRIDGE_NAME => out.push(StartupEntry {
+                target: arg.to_string(),
+                verb,
+                file: file.to_string(),
+                line: i as u32 + 1,
+                managed: block.is_some_and(|(b, e)| i > b && i < e),
+            }),
+            "exec" if depth < 8 => {
+                let rel = arg.replace('\\', "/");
+                let path = Path::new(&rel);
+                if !path
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_)))
+                    || seen.contains(&rel.to_lowercase())
+                {
+                    continue;
+                }
+                if let Ok(text) = std::fs::read_to_string(data.join(path)) {
+                    let sub: Vec<String> = text.lines().map(str::to_string).collect();
+                    scan_cfg(data, &rel, &sub, None, out, seen, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Start `resource` with the server or not, with an `ensure` line in Paddock's
+/// block. A resource started by another line of server.cfg cannot be turned off
+/// here: that line is the user's.
+pub fn set_startup(data: &Path, resource: &str, on: bool) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        paddock_core::proto::valid_resource_name(resource) && resource != BRIDGE_NAME,
+        "invalid resource name {resource:?}"
+    );
+    let line = format!("ensure {resource}");
+    let others: Vec<StartupEntry> = startup_entries(data)?
+        .into_iter()
+        .filter(|e| !e.managed && e.target.eq_ignore_ascii_case(resource))
+        .collect();
+    write_cfg_block(data)?;
+    let (mut lines, eol) = read_cfg(data)?;
+    let Some((begin, end)) = block_range(&lines)? else {
+        anyhow::bail!("server.cfg has no Paddock block and already starts the bridge by hand");
+    };
+    let mine = lines[begin + 1..end]
+        .iter()
+        .position(|l| l.trim() == line)
+        .map(|n| begin + 1 + n);
+    match (on, mine) {
+        (true, None) if !others.iter().any(|e| e.verb != "stop") => {
+            lines.insert(end, line);
+        }
+        (false, Some(at)) => {
+            lines.remove(at);
+        }
+        (false, None) => {
+            if let Some(e) = others.iter().find(|e| e.verb != "stop") {
+                anyhow::bail!(
+                    "{resource} is started by {} line {}, outside Paddock's block: change it there",
+                    e.file,
+                    e.line
+                );
+            }
+            return Ok(());
+        }
+        _ => return Ok(()),
+    }
+    write_cfg(data, &lines, eol)
 }
 
 fn read_cfg(data: &Path) -> anyhow::Result<(Vec<String>, &'static str)> {
@@ -517,6 +630,8 @@ fn parse_resource(v: &Value) -> Option<ResourceInfo> {
         path: text("p").unwrap_or_default().replace('\\', "/"),
         version: text("v"),
         description: text("d"),
+        author: None,
+        dependencies: Vec::new(),
     })
 }
 
@@ -603,6 +718,75 @@ mod tests {
 
     fn cfg(dir: &Path) -> String {
         std::fs::read_to_string(dir.join("server.cfg")).unwrap()
+    }
+
+    #[test]
+    fn startup_lines_follow_exec_and_know_the_block() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        std::fs::create_dir_all(d.join("cfg")).unwrap();
+        std::fs::write(
+            d.join("server.cfg"),
+            "# ensure commented\nensure oxmysql\nexec cfg/resources.cfg\nexec ../outside.cfg\nstop chat\n",
+        )
+        .unwrap();
+        std::fs::write(
+            d.join("cfg/resources.cfg"),
+            "ensure [qb]\r\nstart \"hello\"\r\nexec cfg/resources.cfg\r\n",
+        )
+        .unwrap();
+        write_cfg_block(d).unwrap();
+        let got: Vec<_> = startup_entries(d)
+            .unwrap()
+            .into_iter()
+            .map(|e| (e.target, e.verb, e.file, e.line, e.managed))
+            .collect();
+        let s = |v: &str| v.to_string();
+        assert_eq!(
+            got,
+            vec![
+                (s("oxmysql"), s("ensure"), s("server.cfg"), 2, false),
+                (s("[qb]"), s("ensure"), s("cfg/resources.cfg"), 1, false),
+                (s("hello"), s("start"), s("cfg/resources.cfg"), 2, false),
+                (s("chat"), s("stop"), s("server.cfg"), 5, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn startup_toggle_only_touches_the_block() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        std::fs::write(d.join("server.cfg"), "ensure oxmysql\r\n").unwrap();
+
+        set_startup(d, "hello", true).unwrap();
+        set_startup(d, "hello", true).unwrap();
+        let text = cfg(d);
+        assert!(text.starts_with("ensure oxmysql\r\n\r\n"));
+        assert_eq!(text.matches("ensure hello").count(), 1);
+        let hello = startup_entries(d)
+            .unwrap()
+            .into_iter()
+            .find(|e| e.target == "hello")
+            .unwrap();
+        assert!(hello.managed);
+
+        assert!(
+            !write_cfg_block(d).unwrap(),
+            "the block keeps its ensure lines"
+        );
+        assert!(cfg(d).contains("ensure hello"));
+
+        set_startup(d, "oxmysql", true).unwrap();
+        assert_eq!(cfg(d).matches("ensure oxmysql").count(), 1);
+        let err = set_startup(d, "oxmysql", false).unwrap_err();
+        assert!(format!("{err}").contains("server.cfg line 1"), "{err}");
+
+        set_startup(d, "hello", false).unwrap();
+        assert!(!cfg(d).contains("ensure hello"));
+        assert!(cfg(d).starts_with("ensure oxmysql\r\n"));
+        assert!(set_startup(d, "bad name", true).is_err());
+        assert!(set_startup(d, BRIDGE_NAME, false).is_err());
     }
 
     #[test]

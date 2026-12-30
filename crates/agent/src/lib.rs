@@ -4,6 +4,7 @@
 pub mod autostart;
 pub mod bridge;
 pub mod config;
+pub mod fxmanifest;
 pub mod mdns;
 pub mod runtime;
 pub mod server;

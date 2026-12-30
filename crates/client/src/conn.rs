@@ -9,7 +9,8 @@ use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
 use paddock_core::proto::{
-    self, RemoteError, Request, ResourceCommand, ResourceInfo, ResourceResult, Response, ServerInfo,
+    self, RemoteError, Request, ResourceCommand, ResourceInfo, ResourceResult, Response,
+    ServerInfo, StartupEntry,
 };
 use paddock_core::tls::{self, CertPolicy};
 use paddock_core::{DEFAULT_PORT, PROTOCOL_VERSION, pair};
@@ -183,6 +184,52 @@ impl Session {
                 resources,
             } => Ok(reported.then_some(resources)),
             other => bail!("unexpected response to resource list: {other:?}"),
+        }
+    }
+
+    /// What server.cfg starts with the server.
+    pub async fn startup(&mut self, server: &str) -> anyhow::Result<Vec<StartupEntry>> {
+        let req = Request::Startup {
+            server: server.to_string(),
+        };
+        match self.conn.request(&req, &[]).await?.0 {
+            Response::Startup { entries } => Ok(entries),
+            other => bail!("unexpected response to startup: {other:?}"),
+        }
+    }
+
+    /// Start a resource with the server or not; returns what server.cfg starts now.
+    pub async fn set_startup(
+        &mut self,
+        server: &str,
+        resource: &str,
+        on: bool,
+    ) -> anyhow::Result<Vec<StartupEntry>> {
+        let req = Request::SetStartup {
+            server: server.to_string(),
+            resource: resource.to_string(),
+            on,
+        };
+        match self.conn.request(&req, &[]).await?.0 {
+            Response::Startup { entries } => Ok(entries),
+            other => bail!("unexpected response to set startup: {other:?}"),
+        }
+    }
+
+    /// Run resource commands one after the other.
+    pub async fn resource_commands(
+        &mut self,
+        server: &str,
+        commands: Vec<ResourceCommand>,
+    ) -> anyhow::Result<Vec<ResourceResult>> {
+        let req = Request::Resources {
+            server: server.to_string(),
+            commands,
+            settle_ms: 0,
+        };
+        match self.conn.request(&req, &[]).await?.0 {
+            Response::Resources { results, .. } => Ok(results),
+            other => bail!("unexpected response to resource commands: {other:?}"),
         }
     }
 
