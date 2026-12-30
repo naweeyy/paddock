@@ -3,6 +3,7 @@
 
 pub mod autostart;
 pub mod bridge;
+pub mod cfgfile;
 pub mod config;
 pub mod fxmanifest;
 pub mod mdns;

@@ -8,9 +8,10 @@ use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 use tokio_rustls::client::TlsStream;
 
+use paddock_core::manifest::Hash;
 use paddock_core::proto::{
-    self, RemoteError, Request, ResourceCommand, ResourceInfo, ResourceResult, Response,
-    ServerInfo, StartupEntry,
+    self, CfgVersion, RemoteError, Request, ResourceCommand, ResourceInfo, ResourceResult,
+    Response, ServerInfo, StartupEntry,
 };
 use paddock_core::tls::{self, CertPolicy};
 use paddock_core::{DEFAULT_PORT, PROTOCOL_VERSION, pair};
@@ -184,6 +185,57 @@ impl Session {
                 resources,
             } => Ok(reported.then_some(resources)),
             other => bail!("unexpected response to resource list: {other:?}"),
+        }
+    }
+
+    /// A server's server.cfg, its hash and the versions kept on the PC.
+    pub async fn cfg_read(
+        &mut self,
+        server: &str,
+    ) -> anyhow::Result<(String, Hash, Vec<CfgVersion>)> {
+        let req = Request::CfgRead {
+            server: server.to_string(),
+        };
+        match self.conn.request(&req, &[]).await?.0 {
+            Response::Cfg {
+                text,
+                hash,
+                history,
+            } => Ok((text, hash, history)),
+            other => bail!("unexpected response to cfg read: {other:?}"),
+        }
+    }
+
+    /// Replace server.cfg if it is still the version with hash `expected`.
+    pub async fn cfg_save(
+        &mut self,
+        server: &str,
+        text: &str,
+        expected: Hash,
+    ) -> anyhow::Result<(String, Hash, Vec<CfgVersion>)> {
+        let req = Request::CfgSave {
+            server: server.to_string(),
+            text: text.to_string(),
+            expected,
+        };
+        match self.conn.request(&req, &[]).await?.0 {
+            Response::Cfg {
+                text,
+                hash,
+                history,
+            } => Ok((text, hash, history)),
+            other => bail!("unexpected response to cfg save: {other:?}"),
+        }
+    }
+
+    pub async fn cfg_version(&mut self, server: &str, id: &str) -> anyhow::Result<String> {
+        let req = Request::CfgVersionRead {
+            server: server.to_string(),
+            id: id.to_string(),
+        };
+        match self.conn.request(&req, &[]).await?.0 {
+            Response::CfgText { text } => Ok(text),
+            other => bail!("unexpected response to cfg version: {other:?}"),
         }
     }
 

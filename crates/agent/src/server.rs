@@ -15,6 +15,7 @@ use paddock_core::proto::{self, ErrorCode, Request, Response, ServerInfo};
 use paddock_core::{Filter, PROTOCOL_VERSION, tls};
 
 use crate::bridge::{self, Bridge, Bridges};
+use crate::cfgfile;
 use crate::config::{AgentConfig, Clients, PairedClient, ServerConfig};
 use crate::runtime::{self, Observed, Runtime};
 use crate::store::{self, AgentError, Store, Target};
@@ -804,6 +805,47 @@ async fn dispatch(
                 reported: list.is_some(),
                 resources: list.unwrap_or_default(),
             })
+        }
+        Request::CfgRead { server } => {
+            let data = server_data(shared, &server)?;
+            let dir = cfgfile::history_dir(&shared.config.data_dir, &server);
+            let (text, hash, history) = blocking(move || {
+                let (text, hash) = cfgfile::read(&data)?;
+                Ok((text, hash, cfgfile::history(&dir)))
+            })
+            .await?;
+            ok(Response::Cfg {
+                text,
+                hash,
+                history,
+            })
+        }
+        Request::CfgSave {
+            server,
+            text,
+            expected,
+        } => {
+            let data = server_data(shared, &server)?;
+            let dir = cfgfile::history_dir(&shared.config.data_dir, &server);
+            let lock = shared.server_lock(&server);
+            let _guard = lock.lock().await;
+            let (text, hash, history) = blocking(move || {
+                let hash = cfgfile::save(&data, &dir, &text, expected)?;
+                Ok((text, hash, cfgfile::history(&dir)))
+            })
+            .await?;
+            info!(%server, "server.cfg saved from the Mac");
+            ok(Response::Cfg {
+                text,
+                hash,
+                history,
+            })
+        }
+        Request::CfgVersionRead { server, id } => {
+            server_data(shared, &server)?;
+            let dir = cfgfile::history_dir(&shared.config.data_dir, &server);
+            let text = blocking(move || cfgfile::version(&dir, &id)).await?;
+            ok(Response::CfgText { text })
         }
         Request::Startup { server } => {
             let data = server_data(shared, &server)?;

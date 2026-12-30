@@ -94,6 +94,21 @@ pub enum Request {
     ResourceList {
         server: String,
     },
+    /// A server's server.cfg, with its hash and the versions kept on the PC.
+    CfgRead {
+        server: String,
+    },
+    /// Replace server.cfg, if it is still the version with hash `expected`.
+    CfgSave {
+        server: String,
+        text: String,
+        expected: Hash,
+    },
+    /// One of the kept versions of server.cfg.
+    CfgVersionRead {
+        server: String,
+        id: String,
+    },
     /// What server.cfg starts when the server starts.
     Startup {
         server: String,
@@ -191,6 +206,14 @@ pub enum Response {
         resources: Vec<ResourceInfo>,
     },
     CommandSent,
+    Cfg {
+        text: String,
+        hash: Hash,
+        history: Vec<CfgVersion>,
+    },
+    CfgText {
+        text: String,
+    },
     Startup {
         entries: Vec<StartupEntry>,
     },
@@ -345,6 +368,15 @@ pub struct ResourceInfo {
     /// As its manifest declares them, requirements such as `/server:5181` included.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub dependencies: Vec<String>,
+}
+
+/// A previous version of server.cfg, kept on the PC when the app saved a new one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CfgVersion {
+    pub id: String,
+    /// When it was replaced, in Unix milliseconds.
+    pub saved_ms: u64,
+    pub size: u64,
 }
 
 /// A line of server.cfg, or of a file it runs with `exec`, that starts or stops
