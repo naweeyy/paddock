@@ -352,7 +352,9 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
             let entry = Home::open()?.pc()?;
             let servers = conn::servers(&entry, &home::client_name()).await?;
             if servers.is_empty() {
-                println!("No server on the PC. On the PC: `paddock-agent detect`.");
+                println!(
+                    "No server on the PC. On the PC: \"Ajouter un dossier de serveurs\" in the Paddock icon menu."
+                );
             }
             for s in servers {
                 let bridge = if s.bridge {
@@ -431,7 +433,9 @@ async fn run(cli: Cli) -> anyhow::Result<()> {
                 Some(s) => bail!("the PC has no server {s:?} (servers: {})", ids.join(", ")),
                 None if ids.len() == 1 => ids[0].to_string(),
                 None if ids.is_empty() => {
-                    bail!("the PC has no server yet; on the PC: `paddock-agent detect`")
+                    bail!(
+                        "the PC has no server yet; on the PC: \"Ajouter un dossier de serveurs\" in the Paddock icon menu"
+                    )
                 }
                 None => bail!("which server? paddock init <{}>", ids.join("|")),
             };

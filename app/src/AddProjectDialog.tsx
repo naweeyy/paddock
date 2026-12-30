@@ -2,7 +2,7 @@ import { useState } from "react";
 import { open } from "@tauri-apps/plugin-dialog";
 import { api, asUiError, frError, type AgentInfo, type ProjectInfo, type ServerInfo } from "./api";
 import { homePath } from "./format";
-import { Button, Code, Icon, Sheet, cx, inputClass } from "./ui";
+import { Button, Icon, Sheet, cx, inputClass } from "./ui";
 
 interface Props {
   pc: AgentInfo | null;
@@ -103,7 +103,7 @@ export function AddProjectDialog({ pc, servers, preset, onClose, onAdded }: Prop
               <p className="text-sm text-ink-3">
                 {pc?.connected ? (
                   <>
-                    Aucun serveur : <Code>paddock-agent detect</Code> sur le PC.
+                    Aucun serveur : « Ajouter un dossier de serveurs… » dans le menu de l'icône Paddock sur le PC.
                   </>
                 ) : (
                   "PC hors ligne."

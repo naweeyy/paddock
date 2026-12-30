@@ -18,7 +18,7 @@ import { PairDialog } from "./PairDialog";
 import { AddProjectDialog } from "./AddProjectDialog";
 import { ServerSetup } from "./ServerSetup";
 import { entries as buildEntries } from "./entries";
-import { Button, Code, Icon, cx } from "./ui";
+import { Button, Icon, cx } from "./ui";
 
 /** One push, rollback or restart, as reported by `deploy` events. */
 export interface Run {
@@ -288,9 +288,7 @@ function Welcome({ pc, onPair }: { pc: AgentInfo | null; onPair: () => void }) {
             <Step n={1} done={paired} title="Appairer le PC">
               {!paired && (
                 <>
-                  <p>
-                    <Code>paddock-agent serve</Code> sur le PC affiche le PIN.
-                  </p>
+                  <p>Le PIN est dans le menu de l'icône Paddock sur le PC, dans la zone de notification.</p>
                   <Button variant="primary" className="mt-3" onClick={onPair}>
                     Appairer
                   </Button>
@@ -300,7 +298,7 @@ function Welcome({ pc, onPair }: { pc: AgentInfo | null; onPair: () => void }) {
             <Step n={2} done={false} title="Serveurs">
               {!paired ? null : pc?.connected ? (
                 <p>
-                  Aucun serveur déclaré : <Code>paddock-agent detect</Code> sur le PC, puis redémarrer l'agent.
+                  Aucun serveur déclaré : « Ajouter un dossier de serveurs… » dans le menu de l'icône Paddock sur le PC.
                 </p>
               ) : (
                 <p>{frError({ code: "unreachable", message: "", paths: [] })}</p>

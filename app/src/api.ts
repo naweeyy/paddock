@@ -87,7 +87,7 @@ export interface ServerInfo {
   data_dir: string;
   data_len: number;
   bridge: boolean;
-  /** server.cfg starts paddock-bridge (paddock only reads it). */
+  /** server.cfg starts paddock-bridge. */
   bridge_in_cfg: boolean;
   problem?: string | null;
   run: RunState;
