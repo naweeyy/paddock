@@ -231,6 +231,46 @@ export interface StartupEntry {
   managed: boolean;
 }
 
+export interface PerfSample {
+  ts_ms: number;
+  tick_avg_ms?: number;
+  tick_max_ms?: number;
+  cpu?: number;
+  memory?: number;
+}
+
+export interface Hitch {
+  ts_ms: number;
+  thread: string;
+  ms: number;
+}
+
+export interface PerfData {
+  samples: PerfSample[];
+  hitches: Hitch[];
+  cpus: number;
+  memory: number;
+}
+
+export type RestartMode = "ensure" | "restart" | "none";
+
+/** What the app lets the user change in .paddock.toml. */
+export interface ProjectSettings {
+  source: string;
+  exclude: string[];
+  before_push: string[];
+  restart: RestartMode;
+  resources: string[];
+}
+
+export type CheckStatus = "ok" | "warn" | "fail";
+
+export interface Check {
+  id: string;
+  status: CheckStatus;
+  detail?: string;
+}
+
 /** server.cfg as read on the PC: its text, a hash to save against, and the kept versions. */
 export interface CfgDoc {
   text: string;
@@ -348,6 +388,10 @@ export const api = {
   setStartup: (server: string, resource: string, on: boolean) =>
     invoke<StartupEntry[]>("resource_set_startup", { server, resource, on }),
   revealResource: (project: string, resource: string) => invoke<void>("reveal_resource", { project, resource }),
+  projectSettings: (path: string) => invoke<ProjectSettings>("project_settings", { path }),
+  projectSaveSettings: (path: string, settings: ProjectSettings) => invoke<ProjectSettings>("project_save_settings", { path, settings }),
+  perf: (server: string) => invoke<PerfData>("perf_read", { server }),
+  diagnose: (server: string) => invoke<{ checks: Check[]; elapsed_ms: number }>("diagnose", { server }),
   cfgRead: (server: string) => invoke<CfgDoc>("cfg_read", { server }),
   cfgSave: (server: string, text: string, expected: string) => invoke<CfgDoc>("cfg_save", { server, text, expected }),
   cfgVersion: (server: string, id: string) => invoke<string>("cfg_version", { server, id }),

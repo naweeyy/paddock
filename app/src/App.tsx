@@ -17,6 +17,7 @@ import { ProjectView } from "./ProjectView";
 import { PairDialog } from "./PairDialog";
 import { AddProjectDialog } from "./AddProjectDialog";
 import { ServerSetup } from "./ServerSetup";
+import { CommandPalette } from "./CommandPalette";
 import { entries as buildEntries } from "./entries";
 import { Button, Icon, cx } from "./ui";
 
@@ -197,6 +198,7 @@ export default function App() {
 
   return (
     <div className="flex h-full">
+      <CommandPalette entries={list} current={entry} onSelect={select} />
       <Sidebar
         entries={list}
         compared={compared}

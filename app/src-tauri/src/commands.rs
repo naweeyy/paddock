@@ -386,6 +386,70 @@ pub async fn cfg_read(state: State<'_, AppState>, server: String) -> UiResult<Cf
     Ok(cfg_doc(doc))
 }
 
+#[tauri::command]
+pub fn project_settings(path: String) -> UiResult<paddock_client::project::Settings> {
+    Ok(Project::load(Path::new(&path))?.settings())
+}
+
+/// Save the settings, then restart the folder's automatic deploys with them.
+#[tauri::command]
+pub fn project_save_settings(
+    app: AppHandle,
+    path: String,
+    settings: paddock_client::project::Settings,
+) -> UiResult<paddock_client::project::Settings> {
+    let path = PathBuf::from(path);
+    let mut project = Project::load(&path)?;
+    project.save_settings(&settings)?;
+    deploy::stop_auto(&app, &path);
+    deploy::start_auto(&app, path)?;
+    Ok(project.settings())
+}
+
+#[derive(serde::Serialize)]
+pub struct PerfData {
+    samples: Vec<paddock_core::proto::PerfSample>,
+    hitches: Vec<paddock_core::proto::Hitch>,
+    cpus: u32,
+    memory: u64,
+}
+
+#[tauri::command]
+pub async fn perf_read(state: State<'_, AppState>, server: String) -> UiResult<PerfData> {
+    let entry = state.home().pc()?;
+    let (samples, hitches, cpus, memory) = conn::open(&entry, &home::client_name())
+        .await?
+        .perf(&server)
+        .await?;
+    Ok(PerfData {
+        samples,
+        hitches,
+        cpus,
+        memory,
+    })
+}
+
+/// The checks of a server, and how long the PC took to answer them.
+#[derive(serde::Serialize)]
+pub struct DiagnosisData {
+    checks: Vec<paddock_core::proto::Check>,
+    elapsed_ms: u64,
+}
+
+#[tauri::command]
+pub async fn diagnose(state: State<'_, AppState>, server: String) -> UiResult<DiagnosisData> {
+    let entry = state.home().pc()?;
+    let started = std::time::Instant::now();
+    let checks = conn::open(&entry, &home::client_name())
+        .await?
+        .diagnose(&server)
+        .await?;
+    Ok(DiagnosisData {
+        checks,
+        elapsed_ms: started.elapsed().as_millis() as u64,
+    })
+}
+
 /// Save server.cfg on the PC, if nobody changed it there since `expected`.
 #[tauri::command]
 pub async fn cfg_save(

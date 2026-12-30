@@ -7,6 +7,9 @@ import { FX_CHANNEL } from "./deployLines";
 import { DiffPane } from "./DiffPane";
 import { ResourcesPage } from "./ResourcesPage";
 import { ServerPower, usePower } from "./ServerPower";
+import { PALETTE_EVENT, type PaletteRequest } from "./CommandPalette";
+import { PerfPage } from "./PerfPage";
+import { SettingsPage } from "./SettingsPage";
 import { SourceControl, type Selection } from "./SourceControl";
 import { runText } from "./state";
 import { Button, Icon, IconButton, MenuButton, RUN_TONE, TONE_TEXT, ask, cx, type Tone } from "./ui";
@@ -35,8 +38,8 @@ const TABS: { id: Tab; label: string; later?: boolean }[] = [
   { id: "console", label: "Console" },
   { id: "resources", label: "Ressources" },
   { id: "cfg", label: "server.cfg" },
-  { id: "perf", label: "Performances", later: true },
-  { id: "settings", label: "Réglages", later: true },
+  { id: "perf", label: "Performances" },
+  { id: "settings", label: "Réglages" },
 ];
 
 function savedTab(): Tab {
@@ -53,11 +56,21 @@ export function ProjectView({ project, compared, pc, server, runs, console, onRe
   const [notice, setNotice] = useState<{ tone: Tone; text: string } | null>(null);
   const [tab, setTabState] = useState<Tab>(savedTab);
   const [cfgOpened, setCfgOpened] = useState(tab === "cfg");
+  const [diagnoseRequest, setDiagnoseRequest] = useState(0);
   const setTab = (t: Tab) => {
     setTabState(t);
     if (t === "cfg") setCfgOpened(true);
     localStorage.setItem(TAB_KEY, t);
   };
+  useEffect(() => {
+    const onRequest = (e: Event) => {
+      const r = (e as CustomEvent<PaletteRequest>).detail;
+      setTab(r.tab);
+      if (r.diagnose) setDiagnoseRequest(1);
+    };
+    window.addEventListener(PALETTE_EVENT, onRequest);
+    return () => window.removeEventListener(PALETTE_EVENT, onRequest);
+  });
   const { powering, power } = usePower(server, setNotice);
   const running = runs[0]?.ok === null;
 
@@ -218,6 +231,16 @@ export function ProjectView({ project, compared, pc, server, runs, console, onRe
               setTab("console");
             }}
           />
+        </div>
+      )}
+      {tab === "settings" && (
+        <div className="min-h-0 flex-1">
+          <SettingsPage project={project} server={server} connected={pc?.connected ?? false} diagnoseRequest={diagnoseRequest > 0} onDiagnoseStarted={() => setDiagnoseRequest(0)} />
+        </div>
+      )}
+      {tab === "perf" && (
+        <div className="min-h-0 flex-1">
+          <PerfPage key={server?.id ?? "none"} server={server} connected={pc?.connected ?? false} />
         </div>
       )}
       {cfgOpened && (
