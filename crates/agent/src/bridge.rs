@@ -36,6 +36,7 @@ use crate::store::AgentError;
 const ONLINE_WINDOW: Duration = Duration::from_secs(3);
 /// How long to wait for one command to finish.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+const MAX_COMMAND: usize = 1024;
 /// Console lines kept for `paddock logs`.
 const BACKLOG: usize = 2000;
 
@@ -176,13 +177,10 @@ const CFG_END: &str = "# /paddock";
 
 /// What server.cfg needs for the bridge: start it and let it run its commands.
 pub fn cfg_lines() -> Vec<String> {
-    let mut out = vec![format!("ensure {BRIDGE_NAME}")];
-    for cmd in ["refresh", "ensure", "restart", "start", "stop"] {
-        out.push(format!(
-            "add_ace resource.{BRIDGE_NAME} command.{cmd} allow"
-        ));
-    }
-    out
+    vec![
+        format!("ensure {BRIDGE_NAME}"),
+        format!("add_ace resource.{BRIDGE_NAME} command allow"),
+    ]
 }
 
 /// Add the bridge's lines at the end of server.cfg, between two marker lines, or
@@ -375,11 +373,7 @@ impl Bridge {
             }
         }
         if !self.online() {
-            return Err(AgentError::new(
-                ErrorCode::BridgeOffline,
-                "the paddock-bridge resource of this server is not connected: is the server \
-                 running, and is `ensure paddock-bridge` in its server.cfg? (see `paddock-agent install-bridge`)",
-            ));
+            return Err(offline());
         }
         let mut waits = Vec::new();
         for c in commands {
@@ -413,6 +407,43 @@ impl Bridge {
             results.push(result);
         }
         Ok(results)
+    }
+
+    /// Run one line in the server's console. It shows in the console first, after `> `.
+    pub async fn command(&self, line: &str) -> Result<(), AgentError> {
+        let line = line.trim();
+        if line.is_empty() || line.len() > MAX_COMMAND || line.contains(['\n', '\r']) {
+            return Err(AgentError::new(
+                ErrorCode::BadRequest,
+                format!("a command is one line of at most {MAX_COMMAND} characters"),
+            ));
+        }
+        if !self.online() {
+            return Err(offline());
+        }
+        self.push_line(ConsoleLine {
+            ts_ms: now_ms(),
+            channel: "cmd".into(),
+            message: format!("> {line}"),
+        });
+        let (id, rx) = self.enqueue("exec", String::new(), Some(line.to_string()));
+        match tokio::time::timeout(COMMAND_TIMEOUT, rx).await {
+            Ok(Ok(w)) if w.ok => Ok(()),
+            Ok(Ok(w)) => Err(AgentError::new(
+                ErrorCode::Internal,
+                w.message
+                    .unwrap_or_else(|| "the bridge refused the command".into()),
+            )),
+            _ => {
+                let mut st = self.state.lock().unwrap();
+                st.waiting.remove(&id);
+                st.queue.retain(|(qid, _)| *qid != id);
+                Err(AgentError::new(
+                    ErrorCode::Internal,
+                    "the bridge did not answer in time",
+                ))
+            }
+        }
     }
 
     /// One poll from the bridge.
@@ -462,6 +493,14 @@ impl Bridge {
         }
         st.queue.drain(..).map(|(_, c)| c).collect()
     }
+}
+
+fn offline() -> AgentError {
+    AgentError::new(
+        ErrorCode::BridgeOffline,
+        "the paddock-bridge resource of this server is not connected: is the server \
+         running, and is `ensure paddock-bridge` in its server.cfg? (see `paddock-agent install-bridge`)",
+    )
 }
 
 fn parse_resource(v: &Value) -> Option<ResourceInfo> {

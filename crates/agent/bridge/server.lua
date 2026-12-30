@@ -1,7 +1,7 @@
--- paddock-bridge: polls the paddock agent on 127.0.0.1, runs the resource commands it
--- asks for (refresh/ensure/restart/start/stop only), disconnects the players before
--- the agent stops the server, forwards the console and reports the resources.
--- server.cfg must ensure it and grant it those five commands with add_ace.
+-- paddock-bridge: polls the paddock agent on 127.0.0.1, runs the resource and console
+-- commands it asks for, disconnects the players before the agent stops the server,
+-- forwards the console and reports the resources.
+-- server.cfg must ensure it and let it run commands with add_ace.
 
 local RESOURCE = GetCurrentResourceName()
 local POLL_MS = 200
@@ -75,6 +75,10 @@ local function run(cmd)
     local verb, name = cmd.verb, cmd.resource or ''
     if verb == 'drop_all' then
         return dropAll(cmd)
+    end
+    if verb == 'exec' then
+        ExecuteCommand(cmd.message or '')
+        return { id = cmd.id, ok = true, state = 'sent' }
     end
     if not VERBS[verb] then
         return { id = cmd.id, ok = false, state = 'unknown', message = 'command not allowed: ' .. tostring(verb) }

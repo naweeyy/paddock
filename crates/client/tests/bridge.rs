@@ -129,6 +129,7 @@ async fn post(addr: &str, token: &str, body: &Value) -> (u16, Value) {
 struct FakeServer {
     states: Mutex<HashMap<String, String>>,
     pending_lines: Mutex<Vec<Value>>,
+    executed: Mutex<Vec<String>>,
 }
 
 impl FakeServer {
@@ -141,6 +142,7 @@ impl FakeServer {
                     .collect(),
             ),
             pending_lines: Mutex::new(Vec::new()),
+            executed: Mutex::new(Vec::new()),
         });
         let s = server.clone();
         let addr = env.bridge_addr.clone();
@@ -183,6 +185,12 @@ impl FakeServer {
         let name = cmd["resource"].as_str().unwrap_or("").to_string();
         if verb == "refresh" {
             return json!({ "id": id, "ok": true, "state": "refreshed" });
+        }
+        if verb == "exec" {
+            let line = cmd["message"].as_str().unwrap_or("").to_string();
+            self.console("cmd", &format!("ran {line}\n"));
+            self.executed.lock().unwrap().push(line);
+            return json!({ "id": id, "ok": true, "state": "sent" });
         }
         let mut states = self.states.lock().unwrap();
         let Some(state) = states.get_mut(&name) else {
@@ -533,4 +541,43 @@ async fn each_server_has_its_own_bridge_and_console() {
     let installed = s.server.data_dir.clone() + "/resources/[paddock]/paddock-bridge/config.json";
     assert!(std::path::Path::new(&installed).is_file());
     assert!(s.analyze().await.unwrap().remote.files.is_empty());
+}
+
+#[tokio::test]
+async fn console_commands_run_through_the_bridge() {
+    let env = env("resources/[local]/myres").await;
+    let entry = env.home.paired().unwrap().unwrap();
+    let mut c = conn::open(&entry, "test-mac").await.unwrap();
+    let offline = c.console_command("dev", "status").await.unwrap_err();
+    assert!(
+        format!("{offline:#}").contains("not connected"),
+        "{offline:#}"
+    );
+
+    let server = FakeServer::spawn(&env, &[]);
+    let mut s = env.session().await;
+    wait_online(&mut s).await;
+    c.console_command("dev", "  say hello  ").await.unwrap();
+    assert_eq!(*server.executed.lock().unwrap(), vec!["say hello"]);
+    for bad in ["", "   ", "a\nb"] {
+        assert!(c.console_command("dev", bad).await.is_err(), "{bad:?}");
+    }
+    assert!(c.console_command("dev", &"x".repeat(1025)).await.is_err());
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    let mut got = Vec::new();
+    s.console(10, false, |lines| {
+        got.extend(lines);
+        true
+    })
+    .await
+    .unwrap();
+    let texts: Vec<_> = got
+        .iter()
+        .map(|l| (l.channel.as_str(), l.message.as_str()))
+        .collect();
+    assert_eq!(
+        texts,
+        vec![("cmd", "> say hello"), ("cmd", "ran say hello")]
+    );
 }

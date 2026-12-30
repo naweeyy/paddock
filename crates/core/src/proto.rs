@@ -94,6 +94,12 @@ pub enum Request {
     ResourceList {
         server: String,
     },
+    /// Run one line in a server's console, as if typed there. Its output comes
+    /// with the console.
+    Command {
+        server: String,
+        line: String,
+    },
     /// Stream a server's console: `backlog` recent lines, then (with `follow`) new
     /// lines as they come, until the client disconnects.
     Console {
@@ -173,6 +179,7 @@ pub enum Response {
         reported: bool,
         resources: Vec<ResourceInfo>,
     },
+    CommandSent,
     /// Console lines; in follow mode the agent sends one of these per batch, and an
     /// empty one now and then as a heartbeat.
     Console {

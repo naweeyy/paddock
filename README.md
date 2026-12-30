@@ -149,25 +149,21 @@ The agent cannot talk to FXServer directly (txAdmin has no public API), so it
 installs a small server-side resource, `paddock-bridge`, in each server under
 `resources/[paddock]/` (at setup and at every start). It polls the
 agent on `127.0.0.1:7421` with its server's own token from its `config.json`, runs
-the resource commands the agent queues (only `refresh`,
-`ensure`, `restart`, `start`, `stop`, allowed by the `add_ace` lines), forwards
+the resource commands the agent queues (`refresh`, `ensure`, `restart`,
+`start`, `stop`) and the lines typed in the app's Console tab, forwards
 the console (`RegisterConsoleListener`) and reports the resources with their
 state, once a second when something changed. It works the same with or without
 txAdmin. FXServer gives resources no CPU or memory figures that a resource can
 read (`resmon` is in the game client only), so Paddock shows none.
 
-`server.cfg` must start the bridge and allow those commands. The agent adds
+`server.cfg` must start the bridge and let it run commands. The agent adds
 this block at the end of each `server.cfg`, after copying the file to
 `server.cfg.bak`, and changes nothing else in it:
 
 ```
 # paddock: added automatically, do not edit
 ensure paddock-bridge
-add_ace resource.paddock-bridge command.refresh allow
-add_ace resource.paddock-bridge command.ensure allow
-add_ace resource.paddock-bridge command.restart allow
-add_ace resource.paddock-bridge command.start allow
-add_ace resource.paddock-bridge command.stop allow
+add_ace resource.paddock-bridge command allow
 # /paddock
 ```
 

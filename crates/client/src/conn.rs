@@ -186,6 +186,18 @@ impl Session {
         }
     }
 
+    /// Run one line in a server's console.
+    pub async fn console_command(&mut self, server: &str, line: &str) -> anyhow::Result<()> {
+        let req = Request::Command {
+            server: server.to_string(),
+            line: line.to_string(),
+        };
+        match self.conn.request(&req, &[]).await?.0 {
+            Response::CommandSent => Ok(()),
+            other => bail!("unexpected response to console command: {other:?}"),
+        }
+    }
+
     /// Run one resource command (start, stop, restart, ensure) on a server.
     pub async fn resource_command(
         &mut self,

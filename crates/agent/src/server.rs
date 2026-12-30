@@ -771,6 +771,12 @@ async fn dispatch(
                 resources: list.unwrap_or_default(),
             })
         }
+        Request::Command { server, line } => {
+            let (_, bridge) = shared.target(&server)?;
+            bridge.command(&line).await?;
+            info!(%server, "console command");
+            ok(Response::CommandSent)
+        }
         Request::Console { .. } => Err(AgentError::new(ErrorCode::Unauthorized, "say hello first")),
         Request::Hello { .. } | Request::PairStart { .. } | Request::PairFinish { .. } => {
             unreachable!()
