@@ -11,6 +11,7 @@ chrono = "0.4.46"
 paddock-agent = { version = "0.1.0", path = "../agent" }
 paddock-core = { version = "0.1.0", path = "../core" }
 png = "0.18.1"
+rfd = { version = "0.18.0", default-features = false }
 tao = { version = "0.38.0", default-features = false }
 tokio = { version = "1.55.1", features = ["full"] }
 tracing = "0.1.45"

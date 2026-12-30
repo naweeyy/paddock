@@ -3263,6 +3263,7 @@ dependencies = [
  "paddock-agent",
  "paddock-core",
  "png",
+ "rfd",
  "tao",
  "tokio",
  "tracing",

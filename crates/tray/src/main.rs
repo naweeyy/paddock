@@ -51,6 +51,10 @@ enum UserEvent {
     Menu(MenuEvent),
     /// A new version is installed: start it and quit.
     Updated(String),
+    /// The configuration changed: start again to use it.
+    Restart,
+    /// Paddock is being uninstalled.
+    Quit,
 }
 
 enum Action {
@@ -85,6 +89,7 @@ fn main() {
         event_loop.set_activation_policy(ActivationPolicy::Accessory);
     }
     let proxy = event_loop.create_proxy();
+    let ui = proxy.clone();
     {
         let proxy = Mutex::new(proxy.clone());
         MenuEvent::set_event_handler(Some(Arc::new(move |e: MenuEvent| {
@@ -113,6 +118,20 @@ fn main() {
                     Ok(t) => tray = Some(t),
                     Err(e) => error!("cannot show the notification-area icon: {e}"),
                 }
+            }
+            Event::UserEvent(UserEvent::Restart) => match &exe {
+                Some(exe) => match Process::new(exe).arg(AFTER_UPDATE).spawn() {
+                    Ok(_) => {
+                        info!("configuration changed: restarting (the servers keep running)");
+                        *flow = ControlFlow::Exit;
+                    }
+                    Err(e) => error!("cannot restart: {e} (restart paddock-tray)"),
+                },
+                None => error!("configuration changed: restart paddock-tray"),
+            },
+            Event::UserEvent(UserEvent::Quit) => {
+                info!("uninstalled (the servers keep running)");
+                *flow = ControlFlow::Exit;
             }
             Event::UserEvent(UserEvent::Updated(version)) => match &exe {
                 Some(exe) => match Process::new(exe).arg(AFTER_UPDATE).spawn() {
@@ -143,6 +162,14 @@ fn main() {
                 "autostart" => {
                     toggle_autostart();
                     show(&tray, &snap);
+                }
+                "add_folder" => {
+                    let (exe, ui) = (exe.clone(), ui.clone());
+                    std::thread::spawn(move || add_folder(exe.as_deref(), &ui));
+                }
+                "uninstall" => {
+                    let (exe, ui, config_dir) = (exe.clone(), ui.clone(), config_dir.clone());
+                    std::thread::spawn(move || uninstall(exe.as_deref(), &config_dir, &ui));
                 }
                 id => {
                     let action = if let Some(s) = id.strip_prefix("start:") {
@@ -331,15 +358,15 @@ fn show(tray: &Option<TrayIcon>, snap: &Snapshot) {
 
 fn tooltip(s: &Snapshot) -> String {
     if s.failed.is_some() {
-        return "paddock : l'agent ne tourne pas".into();
+        return "Paddock : l'agent ne tourne pas".into();
     }
     if s.port.is_none() {
-        return "paddock : démarrage…".into();
+        return "Paddock : démarrage…".into();
     }
     if s.paired.is_none() {
         return match &s.pin {
-            Some(pin) => format!("paddock : PIN d'appairage {}", spaced(pin)),
-            None => "paddock : en attente d'appairage".into(),
+            Some(pin) => format!("Paddock : PIN d'appairage {}", spaced(pin)),
+            None => "Paddock : en attente d'appairage".into(),
         };
     }
     match s
@@ -348,9 +375,9 @@ fn tooltip(s: &Snapshot) -> String {
         .filter(|v| v.run == RunState::Running)
         .count()
     {
-        0 => "paddock : prêt, aucun serveur en marche".into(),
-        1 => "paddock : prêt, 1 serveur en marche".into(),
-        n => format!("paddock : prêt, {n} serveurs en marche"),
+        0 => "Paddock : prêt, aucun serveur en marche".into(),
+        1 => "Paddock : prêt, 1 serveur en marche".into(),
+        n => format!("Paddock : prêt, {n} serveurs en marche"),
     }
 }
 
@@ -358,9 +385,9 @@ fn menu(s: &Snapshot) -> Menu {
     let m = Menu::new();
     let line = |text: &str| MenuItem::new(text, false, None);
     let head = match (&s.failed, s.port) {
-        (Some(_), _) => "paddock : l'agent ne tourne pas".to_string(),
-        (None, Some(p)) => format!("paddock : en écoute sur le port {p}"),
-        (None, None) => "paddock : démarrage…".into(),
+        (Some(_), _) => "Paddock : l'agent ne tourne pas".to_string(),
+        (None, Some(p)) => format!("Paddock : en écoute sur le port {p}"),
+        (None, None) => "Paddock : démarrage…".into(),
     };
     let _ = m.append(&line(&head));
     if let Some(why) = &s.failed {
@@ -384,6 +411,12 @@ fn menu(s: &Snapshot) -> Menu {
         }
     }
     let _ = m.append(&PredefinedMenuItem::separator());
+    let _ = m.append(&MenuItem::with_id(
+        "add_folder",
+        "Ajouter un dossier de serveurs…",
+        true,
+        None,
+    ));
     let _ = m.append(&MenuItem::with_id("log", "Ouvrir le journal", true, None));
     let _ = m.append(&MenuItem::with_id(
         "config",
@@ -395,7 +428,7 @@ fn menu(s: &Snapshot) -> Menu {
         let on = autostart::current().ok().flatten().is_some();
         let _ = m.append(&CheckMenuItem::with_id(
             "autostart",
-            "Lancer paddock à l'ouverture de session",
+            "Lancer Paddock à l'ouverture de session",
             true,
             on,
             None,
@@ -405,7 +438,7 @@ fn menu(s: &Snapshot) -> Menu {
     let version = update::VERSION;
     match &s.update {
         Upd::Off => {
-            let _ = m.append(&line(&format!("paddock {version}")));
+            let _ = m.append(&line(&format!("Paddock {version}")));
         }
         Upd::Checking => {
             let _ = m.append(&line("Recherche de mise à jour…"));
@@ -423,8 +456,14 @@ fn menu(s: &Snapshot) -> Menu {
         }
     }
     let _ = m.append(&MenuItem::with_id(
+        "uninstall",
+        "Désinstaller Paddock…",
+        true,
+        None,
+    ));
+    let _ = m.append(&MenuItem::with_id(
         "quit",
-        "Quitter paddock (les serveurs continuent)",
+        "Quitter Paddock (les serveurs continuent)",
         true,
         None,
     ));
@@ -490,6 +529,134 @@ fn spaced(pin: &str) -> String {
     } else {
         pin.to_string()
     }
+}
+
+/// `paddock-agent` next to this program, run without a console window.
+fn agent_command(exe: Option<&Path>) -> Option<Process> {
+    let dir = exe?.parent()?;
+    let name = if cfg!(windows) {
+        "paddock-agent.exe"
+    } else {
+        "paddock-agent"
+    };
+    let mut cmd = Process::new(dir.join(name));
+    no_window(&mut cmd);
+    Some(cmd)
+}
+
+fn no_window(cmd: &mut Process) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    #[cfg(not(windows))]
+    let _ = cmd;
+}
+
+fn dialog(level: rfd::MessageLevel, text: &str) {
+    rfd::MessageDialog::new()
+        .set_level(level)
+        .set_title("Paddock")
+        .set_description(text)
+        .show();
+}
+
+/// Pick a folder, add its servers with `paddock-agent setup`, then restart the
+/// agent so that it serves them.
+fn add_folder(exe: Option<&Path>, ui: &EventLoopProxy<UserEvent>) {
+    let Some(dir) = rfd::FileDialog::new()
+        .set_title("Dossier de serveurs FiveM")
+        .pick_folder()
+    else {
+        return;
+    };
+    let Some(mut cmd) = agent_command(exe) else {
+        error!("paddock-agent not found next to paddock-tray");
+        return;
+    };
+    match cmd.arg("setup").arg(&dir).output() {
+        Ok(out) if out.status.success() => {
+            let report = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            info!("added {}: {report}", dir.display());
+            dialog(rfd::MessageLevel::Info, &report);
+            let _ = ui.send_event(UserEvent::Restart);
+        }
+        Ok(out) => {
+            let e = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            error!("cannot add {}: {e}", dir.display());
+            dialog(rfd::MessageLevel::Error, &e);
+        }
+        Err(e) => error!("cannot run paddock-agent: {e}"),
+    }
+}
+
+/// Undo the setup, then delete the programs (and, if asked, the configuration)
+/// once this program has quit.
+fn uninstall(exe: Option<&Path>, config_dir: &Path, ui: &EventLoopProxy<UserEvent>) {
+    let answer = rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Warning)
+        .set_title("Désinstaller Paddock")
+        .set_description(
+            "Paddock retire paddock-bridge et son bloc des server.cfg, ne se lance plus à \
+             l'ouverture de session et supprime ses programmes. Les serveurs continuent de tourner.\n\n\
+             Supprimer aussi la configuration (appairage, versions déployées) ?",
+        )
+        .set_buttons(rfd::MessageButtons::YesNoCancel)
+        .show();
+    let remove_config = match answer {
+        rfd::MessageDialogResult::Yes => true,
+        rfd::MessageDialogResult::No => false,
+        _ => return,
+    };
+    let Some(mut cmd) = agent_command(exe) else {
+        error!("paddock-agent not found next to paddock-tray");
+        return;
+    };
+    match cmd.arg("uninstall").output() {
+        Ok(out) if out.status.success() => {}
+        Ok(out) => {
+            let e = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            error!("uninstall failed: {e}");
+            dialog(rfd::MessageLevel::Error, &e);
+            return;
+        }
+        Err(e) => {
+            error!("cannot run paddock-agent: {e}");
+            return;
+        }
+    }
+    let mut paths: Vec<PathBuf> = exe
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .into_iter()
+        .collect();
+    if remove_config {
+        if let Ok(cfg) = config::AgentConfig::load(config_dir) {
+            paths.push(cfg.data_dir);
+        }
+        paths.push(config_dir.to_path_buf());
+    }
+    if cfg!(windows) && !paths.is_empty() {
+        let quoted: Vec<String> = paths
+            .iter()
+            .map(|p| format!("'{}'", p.display().to_string().replace('\'', "''")))
+            .collect();
+        let script = format!(
+            "Wait-Process -Id {} -ErrorAction SilentlyContinue; \
+             Remove-Item -LiteralPath {} -Recurse -Force -ErrorAction SilentlyContinue",
+            std::process::id(),
+            quoted.join(",")
+        );
+        let mut cmd = Process::new("powershell");
+        cmd.args(["-NoProfile", "-NonInteractive", "-Command", &script]);
+        no_window(&mut cmd);
+        if let Err(e) = cmd.spawn() {
+            error!("cannot remove the files: {e}");
+        }
+    }
+    let _ = ui.send_event(UserEvent::Quit);
 }
 
 fn toggle_autostart() {
