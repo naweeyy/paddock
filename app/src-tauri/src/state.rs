@@ -100,7 +100,12 @@ impl AppState {
     }
 
     pub fn mode(&self, path: &Path) -> DeployMode {
-        self.modes.lock().unwrap().get(path).copied().unwrap_or_default()
+        self.modes
+            .lock()
+            .unwrap()
+            .get(path)
+            .copied()
+            .unwrap_or_default()
     }
 
     pub fn is_watching(&self, path: &Path) -> bool {

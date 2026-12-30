@@ -31,7 +31,11 @@ pub async fn git_status(state: State<'_, AppState>, path: String) -> UiResult<Gi
 
 /// A file's changes since the last commit, as a unified diff (`None`: none).
 #[tauri::command]
-pub async fn git_diff(state: State<'_, AppState>, path: String, file: String) -> UiResult<Option<String>> {
+pub async fn git_diff(
+    state: State<'_, AppState>,
+    path: String,
+    file: String,
+) -> UiResult<Option<String>> {
     Ok(git::diff(&project(&state, &path)?, &file).await?)
 }
 

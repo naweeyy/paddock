@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, State};
 
-use paddock_client::ops::Progress;
 use paddock_client::clone;
+use paddock_client::ops::Progress;
 
 use crate::commands;
 use crate::dto::{ProjectInfo, UiError, UiResult};
@@ -67,7 +67,10 @@ impl Progress for Emit<'_> {
     }
     fn advance(&mut self, bytes: u64) {
         self.done += bytes;
-        if self.last.is_none_or(|t| t.elapsed() > Duration::from_millis(150)) {
+        if self
+            .last
+            .is_none_or(|t| t.elapsed() > Duration::from_millis(150))
+        {
             self.send();
         }
     }
@@ -101,14 +104,14 @@ pub async fn server_clone(
     if home.paired()?.is_none() {
         return Err(UiError::new("not_paired", "Appaire d'abord un PC."));
     }
-    let dir = clone::prepare(Path::new(&parent), &server).map_err(|e| {
-        match e.downcast_ref::<clone::FolderNotEmpty>() {
-            Some(clone::FolderNotEmpty(d)) => UiError::new(
-                "folder_not_empty",
-                format!("{} existe déjà et n'est pas vide.", d.display()),
-            ),
-            None => UiError::from(e),
-        }
+    let dir = clone::prepare(Path::new(&parent), &server).map_err(|e| match e
+        .downcast_ref::<clone::FolderNotEmpty>()
+    {
+        Some(clone::FolderNotEmpty(d)) => UiError::new(
+            "folder_not_empty",
+            format!("{} existe déjà et n'est pas vide.", d.display()),
+        ),
+        None => UiError::from(e),
     })?;
     let mut progress = Emit {
         app: &app,

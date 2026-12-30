@@ -112,8 +112,9 @@ pub fn run() {
 
 /// What is remembered of the window: not whether it was shown, since paddock may
 /// start hidden at login.
-const WINDOW_STATE: tauri_plugin_window_state::StateFlags = tauri_plugin_window_state::StateFlags::all()
-    .difference(tauri_plugin_window_state::StateFlags::VISIBLE);
+const WINDOW_STATE: tauri_plugin_window_state::StateFlags =
+    tauri_plugin_window_state::StateFlags::all()
+        .difference(tauri_plugin_window_state::StateFlags::VISIBLE);
 
 /// On the first launch (nothing saved yet), open the window large: about 90 %
 /// of the screen's usable area (menu bar and Dock excluded), centered. Later
@@ -131,7 +132,10 @@ fn first_window_size(app: &tauri::AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         return;
     };
-    let Ok(Some(monitor)) = window.current_monitor().or_else(|_| window.primary_monitor()) else {
+    let Ok(Some(monitor)) = window
+        .current_monitor()
+        .or_else(|_| window.primary_monitor())
+    else {
         return;
     };
     let scale = monitor.scale_factor();

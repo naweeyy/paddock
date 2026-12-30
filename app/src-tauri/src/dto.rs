@@ -69,10 +69,7 @@ impl From<anyhow::Error> for UiError {
         let code = if message.contains("cannot connect") {
             "unreachable"
         } else if message.contains("not paired") {
-            return Self::new(
-                "not_paired",
-                "Aucun PC appairé.",
-            );
+            return Self::new("not_paired", "Aucun PC appairé.");
         } else {
             "error"
         };

@@ -56,14 +56,24 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         .collect();
     let mut m = MenuBuilder::new(app);
     if !paired {
-        m = m.item(&MenuItemBuilder::new("Aucun PC appairé").enabled(false).build(app)?);
+        m = m.item(
+            &MenuItemBuilder::new("Aucun PC appairé")
+                .enabled(false)
+                .build(app)?,
+        );
     } else if servers.is_empty() && projects.is_empty() {
-        m = m.item(&MenuItemBuilder::new("Aucun serveur").enabled(false).build(app)?);
+        m = m.item(
+            &MenuItemBuilder::new("Aucun serveur")
+                .enabled(false)
+                .build(app)?,
+        );
     }
     let mut shown = vec![false; projects.len()];
     // The PC's servers first, each with its folder on this Mac if it has one.
     for srv in &servers {
-        let idx = linked.iter().position(|l| l.as_deref() == Some(srv.id.as_str()));
+        let idx = linked
+            .iter()
+            .position(|l| l.as_deref() == Some(srv.id.as_str()));
         if let Some(i) = idx {
             shown[i] = true;
         }
@@ -122,12 +132,17 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         UpdateStatus::Checking => ("Recherche de mise à jour…".to_string(), false),
         UpdateStatus::Installing { version } => (format!("Installation de {version}…"), false),
         UpdateStatus::Ready { version } => (format!("Redémarrer pour passer à {version}"), true),
-        UpdateStatus::Idle | UpdateStatus::Failed { .. } => {
-            (format!("Rechercher une mise à jour ({})", env!("CARGO_PKG_VERSION")), true)
-        }
+        UpdateStatus::Idle | UpdateStatus::Failed { .. } => (
+            format!("Rechercher une mise à jour ({})", env!("CARGO_PKG_VERSION")),
+            true,
+        ),
     };
     m.separator()
-        .item(&MenuItemBuilder::with_id("update", update_label).enabled(update_enabled).build(app)?)
+        .item(
+            &MenuItemBuilder::with_id("update", update_label)
+                .enabled(update_enabled)
+                .build(app)?,
+        )
         .item(&MenuItemBuilder::with_id("open", "Ouvrir Paddock").build(app)?)
         .item(&MenuItemBuilder::with_id("quit", "Quitter Paddock").build(app)?)
         .build()
@@ -147,10 +162,21 @@ fn project_items<'a>(
     };
     Ok(sub
         .item(&MenuItemBuilder::with_id(format!("push:{i}"), "Déployer").build(app)?)
-        .item(&MenuItemBuilder::with_id(format!("restart:{i}"), "Redémarrer les ressources").build(app)?)
+        .item(
+            &MenuItemBuilder::with_id(format!("restart:{i}"), "Redémarrer les ressources")
+                .build(app)?,
+        )
         .separator()
-        .item(&check("mode-commit", "Déployer au commit", DeployMode::Commit)?)
-        .item(&check("mode-save", "Déployer à la sauvegarde", DeployMode::Save)?)
+        .item(&check(
+            "mode-commit",
+            "Déployer au commit",
+            DeployMode::Commit,
+        )?)
+        .item(&check(
+            "mode-save",
+            "Déployer à la sauvegarde",
+            DeployMode::Save,
+        )?)
         .item(&check("mode-manual", "Manuel", DeployMode::Manual)?))
 }
 
@@ -165,11 +191,16 @@ fn on_menu(app: &AppHandle, id: &str) {
         "open" => show_main(app),
         "quit" => app.exit(0),
         "update" => {
-            if matches!(app.state::<crate::update::Updates>().get(), UpdateStatus::Ready { .. }) {
+            if matches!(
+                app.state::<crate::update::Updates>().get(),
+                UpdateStatus::Ready { .. }
+            ) {
                 app.restart();
             }
             let app = app.clone();
-            tauri::async_runtime::spawn(async move { crate::update::check_and_install(&app).await });
+            tauri::async_runtime::spawn(
+                async move { crate::update::check_and_install(&app).await },
+            );
         }
         _ => {
             let Some((action, idx)) = id.split_once(':') else {

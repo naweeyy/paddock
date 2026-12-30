@@ -122,8 +122,14 @@ pub async fn poll_pc(app: &AppHandle) {
     changed |= state.pc_revoked.swap(revoked, Ordering::Relaxed) != revoked;
     let (ids_changed, run_changed) = {
         let mut kept = state.servers.lock().unwrap();
-        let ids = |l: &[paddock_core::proto::ServerInfo]| l.iter().map(|s| s.id.clone()).collect::<Vec<_>>();
-        let runs = |l: &[paddock_core::proto::ServerInfo]| l.iter().map(|s| (s.id.clone(), s.run, s.name.clone())).collect::<Vec<_>>();
+        let ids = |l: &[paddock_core::proto::ServerInfo]| {
+            l.iter().map(|s| s.id.clone()).collect::<Vec<_>>()
+        };
+        let runs = |l: &[paddock_core::proto::ServerInfo]| {
+            l.iter()
+                .map(|s| (s.id.clone(), s.run, s.name.clone()))
+                .collect::<Vec<_>>()
+        };
         let r = (ids(&kept) != ids(&servers), runs(&kept) != runs(&servers));
         changed |= *kept != servers;
         *kept = servers;

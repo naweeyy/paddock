@@ -261,7 +261,10 @@ pub fn set_mode(app: &AppHandle, path: &Path, mode: DeployMode) -> anyhow::Resul
 }
 
 /// Push now, then again on every saved change.
-fn follow_saves(app: &AppHandle, path: &Path) -> anyhow::Result<tauri::async_runtime::JoinHandle<()>> {
+fn follow_saves(
+    app: &AppHandle,
+    path: &Path,
+) -> anyhow::Result<tauri::async_runtime::JoinHandle<()>> {
     let project = Project::load(path)?;
     let filter = project.filter()?;
     let with_build = !project.config.hooks.before_push.is_empty();

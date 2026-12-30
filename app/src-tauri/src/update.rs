@@ -25,10 +25,16 @@ pub enum UpdateStatus {
     Off,
     Idle,
     Checking,
-    Installing { version: String },
+    Installing {
+        version: String,
+    },
     /// Installed: runs after a restart.
-    Ready { version: String },
-    Failed { error: String },
+    Ready {
+        version: String,
+    },
+    Failed {
+        error: String,
+    },
 }
 
 #[derive(Default)]
@@ -72,7 +78,10 @@ pub async fn check_and_install(app: &AppHandle) {
     {
         let updates = app.state::<Updates>();
         let mut st = updates.0.lock().unwrap();
-        if matches!(*st, UpdateStatus::Checking | UpdateStatus::Installing { .. } | UpdateStatus::Ready { .. }) {
+        if matches!(
+            *st,
+            UpdateStatus::Checking | UpdateStatus::Installing { .. } | UpdateStatus::Ready { .. }
+        ) {
             return;
         }
         *st = UpdateStatus::Checking;
@@ -89,18 +98,33 @@ pub async fn check_and_install(app: &AppHandle) {
             UpdateStatus::Ready { version }
         }
         Ok(None) => UpdateStatus::Idle,
-        Err(e) => UpdateStatus::Failed { error: format!("{e:#}") },
+        Err(e) => UpdateStatus::Failed {
+            error: format!("{e:#}"),
+        },
     };
     set(app, status);
 }
 
 async fn install(app: &AppHandle, repo: &str) -> anyhow::Result<Option<String>> {
-    let url = Url::parse(&format!("https://github.com/{repo}/releases/latest/download/latest.json"))?;
-    let Some(update) = app.updater_builder().endpoints(vec![url])?.build()?.check().await? else {
+    let url = Url::parse(&format!(
+        "https://github.com/{repo}/releases/latest/download/latest.json"
+    ))?;
+    let Some(update) = app
+        .updater_builder()
+        .endpoints(vec![url])?
+        .build()?
+        .check()
+        .await?
+    else {
         return Ok(None);
     };
     let version = update.version.clone();
-    set(app, UpdateStatus::Installing { version: version.clone() });
+    set(
+        app,
+        UpdateStatus::Installing {
+            version: version.clone(),
+        },
+    );
     update.download_and_install(|_, _| {}, || {}).await?;
     Ok(Some(version))
 }
@@ -126,7 +150,11 @@ mod tests {
     /// The app and the Windows agent check updates against the same key.
     #[test]
     fn app_and_agent_share_the_update_key() {
-        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-        assert_eq!(conf["plugins"]["updater"]["pubkey"], paddock_core::UPDATE_PUBLIC_KEY);
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(
+            conf["plugins"]["updater"]["pubkey"],
+            paddock_core::UPDATE_PUBLIC_KEY
+        );
     }
 }
