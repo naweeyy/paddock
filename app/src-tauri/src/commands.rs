@@ -354,6 +354,69 @@ fn verb_of(verb: &str) -> UiResult<paddock_core::proto::ResourceVerb> {
     })
 }
 
+#[derive(serde::Serialize)]
+pub struct CfgDoc {
+    text: String,
+    hash: String,
+    history: Vec<paddock_core::proto::CfgVersion>,
+}
+
+type CfgParts = (
+    String,
+    paddock_core::manifest::Hash,
+    Vec<paddock_core::proto::CfgVersion>,
+);
+
+fn cfg_doc((text, hash, history): CfgParts) -> CfgDoc {
+    CfgDoc {
+        text,
+        hash: hash.to_hex(),
+        history,
+    }
+}
+
+/// A server's server.cfg, read on the PC.
+#[tauri::command]
+pub async fn cfg_read(state: State<'_, AppState>, server: String) -> UiResult<CfgDoc> {
+    let entry = state.home().pc()?;
+    let doc = conn::open(&entry, &home::client_name())
+        .await?
+        .cfg_read(&server)
+        .await?;
+    Ok(cfg_doc(doc))
+}
+
+/// Save server.cfg on the PC, if nobody changed it there since `expected`.
+#[tauri::command]
+pub async fn cfg_save(
+    state: State<'_, AppState>,
+    server: String,
+    text: String,
+    expected: String,
+) -> UiResult<CfgDoc> {
+    let expected = paddock_core::manifest::Hash::from_hex(&expected)
+        .map_err(|e| UiError::new("error", e.to_string()))?;
+    let entry = state.home().pc()?;
+    let doc = conn::open(&entry, &home::client_name())
+        .await?
+        .cfg_save(&server, &text, expected)
+        .await?;
+    Ok(cfg_doc(doc))
+}
+
+#[tauri::command]
+pub async fn cfg_version(
+    state: State<'_, AppState>,
+    server: String,
+    id: String,
+) -> UiResult<String> {
+    let entry = state.home().pc()?;
+    Ok(conn::open(&entry, &home::client_name())
+        .await?
+        .cfg_version(&server, &id)
+        .await?)
+}
+
 /// The same command on several resources, one after the other.
 #[tauri::command]
 pub async fn resource_batch(

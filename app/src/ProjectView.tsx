@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
 import { api, type AgentInfo, type ConsoleLine, type GitStatus, type ProjectInfo, type ServerInfo } from "./api";
 import type { Compared, Run } from "./App";
 import { homePath } from "./format";
@@ -24,6 +24,8 @@ interface Props {
   onRemoved: () => void;
 }
 
+const CfgEditor = lazy(() => import("./CfgEditor").then((m) => ({ default: m.CfgEditor })));
+
 const SPLIT_KEY = "paddock.split";
 const TAB_KEY = "paddock.tab";
 
@@ -32,7 +34,7 @@ const TABS: { id: Tab; label: string; later?: boolean }[] = [
   { id: "code", label: "Code" },
   { id: "console", label: "Console" },
   { id: "resources", label: "Ressources" },
-  { id: "cfg", label: "server.cfg", later: true },
+  { id: "cfg", label: "server.cfg" },
   { id: "perf", label: "Performances", later: true },
   { id: "settings", label: "Réglages", later: true },
 ];
@@ -50,8 +52,10 @@ export function ProjectView({ project, compared, pc, server, runs, console, onRe
   const [focus, setFocus] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: Tone; text: string } | null>(null);
   const [tab, setTabState] = useState<Tab>(savedTab);
+  const [cfgOpened, setCfgOpened] = useState(tab === "cfg");
   const setTab = (t: Tab) => {
     setTabState(t);
+    if (t === "cfg") setCfgOpened(true);
     localStorage.setItem(TAB_KEY, t);
   };
   const { powering, power } = usePower(server, setNotice);
@@ -214,6 +218,13 @@ export function ProjectView({ project, compared, pc, server, runs, console, onRe
               setTab("console");
             }}
           />
+        </div>
+      )}
+      {cfgOpened && (
+        <div className={cx("min-h-0 flex-1", tab !== "cfg" && "hidden")}>
+          <Suspense fallback={null}>
+            <CfgEditor key={server?.id ?? "none"} server={server} connected={pc?.connected ?? false} visible={tab === "cfg"} />
+          </Suspense>
         </div>
       )}
       <div className={cx("flex min-h-0 flex-1", tab !== "code" && "hidden")}>

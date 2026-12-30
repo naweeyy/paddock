@@ -231,6 +231,13 @@ export interface StartupEntry {
   managed: boolean;
 }
 
+/** server.cfg as read on the PC: its text, a hash to save against, and the kept versions. */
+export interface CfgDoc {
+  text: string;
+  hash: string;
+  history: { id: string; saved_ms: number; size: number }[];
+}
+
 export type ResourceVerb = "start" | "stop" | "restart" | "ensure";
 
 export type DeployEvent =
@@ -341,6 +348,9 @@ export const api = {
   setStartup: (server: string, resource: string, on: boolean) =>
     invoke<StartupEntry[]>("resource_set_startup", { server, resource, on }),
   revealResource: (project: string, resource: string) => invoke<void>("reveal_resource", { project, resource }),
+  cfgRead: (server: string) => invoke<CfgDoc>("cfg_read", { server }),
+  cfgSave: (server: string, text: string, expected: string) => invoke<CfgDoc>("cfg_save", { server, text, expected }),
+  cfgVersion: (server: string, id: string) => invoke<string>("cfg_version", { server, id }),
   consoleCommand: (server: string, line: string) => invoke<void>("console_command", { server, line }),
   /** Open `file` of `resource` at `line`, in the project's folder on this Mac. */
   openScript: (project: string, resource: string, file: string, line: number) =>
