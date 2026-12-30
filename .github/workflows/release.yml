@@ -1,0 +1,116 @@
+# On a version tag (scripts/release.sh): build the Mac app and the Windows
+# agent, sign them with the update key, and publish a GitHub release with the
+# manifests the app and the agent update from.
+#
+# Repository secret: TAURI_SIGNING_PRIVATE_KEY, the content of the private key
+# file. The key has no password: TAURI_SIGNING_PRIVATE_KEY_PASSWORD is left
+# unset (an empty secret does not come through as an empty password).
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Built into the binaries: where they look for updates.
+  PADDOCK_REPO: ${{ github.repository }}
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - run: npm ci
+        working-directory: app
+      - name: App (universal, with signed update archive)
+        working-directory: app
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: >
+          npx tauri build --target universal-apple-darwin --bundles app,dmg
+          --config '{"bundle":{"createUpdaterArtifacts":true}}'
+      - name: CLI (universal)
+        run: |
+          cargo build --release -p paddock-cli --target aarch64-apple-darwin
+          cargo build --release -p paddock-cli --target x86_64-apple-darwin
+          lipo -create -output paddock-macos \
+            target/aarch64-apple-darwin/release/paddock target/x86_64-apple-darwin/release/paddock
+      - name: Collect
+        run: |
+          mkdir dist
+          B=target/universal-apple-darwin/release/bundle
+          cp "$B/macos/Paddock.app.tar.gz" dist/paddock-macos.app.tar.gz
+          cp "$B/macos/Paddock.app.tar.gz.sig" dist/paddock-macos.app.tar.gz.sig
+          cp "$B"/dmg/*.dmg dist/paddock-macos.dmg
+          cp paddock-macos dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: dist/
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Agent and icon
+        run: cargo build --release -p paddock-agent -p paddock-tray
+      - name: Sign
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          (cd app && npm ci)
+          mkdir dist
+          for f in paddock-agent.exe paddock-tray.exe; do
+            cp "target/release/$f" dist/
+            (cd app && npx tauri signer sign --app-version "${GITHUB_REF_NAME#v}" "../dist/$f")
+          done
+          ls dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/
+
+  publish:
+    needs: [macos, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Update manifests and installer
+        run: python3 scripts/release-manifests.py dist "$PADDOCK_REPO" "$GITHUB_REF_NAME"
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          gh release create "$GITHUB_REF_NAME" --repo "$PADDOCK_REPO" --title "Paddock $GITHUB_REF_NAME" \
+            --generate-notes \
+            paddock-macos.dmg paddock-macos.app.tar.gz paddock-macos \
+            paddock-agent.exe paddock-tray.exe \
+            latest.json agent-windows.json install-mac.sh install-windows.ps1 uninstall-windows.ps1

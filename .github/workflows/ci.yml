@@ -1,0 +1,58 @@
+# Tests on macOS (engine, CLI, app) and a Windows build of the agent and its
+# notification-area icon, on every push and pull request.
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - name: Frontend (type check and build, needed by the app crate)
+        working-directory: app
+        run: |
+          npm ci
+          npm run build
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --workspace
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy (agent and icon)
+        run: cargo clippy -p paddock-core -p paddock-agent -p paddock-tray --all-targets
+      - name: Tests (engine and agent)
+        run: cargo test -p paddock-core -p paddock-agent
+      - name: Release build
+        run: cargo build --release -p paddock-agent -p paddock-tray
+      - uses: actions/upload-artifact@v4
+        with:
+          name: paddock-windows
+          path: |
+            target/release/paddock-agent.exe
+            target/release/paddock-tray.exe
