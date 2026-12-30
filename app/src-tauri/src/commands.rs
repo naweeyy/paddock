@@ -349,6 +349,20 @@ pub async fn resource_action(
         .await?)
 }
 
+/// Run one line in a running server's console.
+#[tauri::command]
+pub async fn console_command(
+    state: State<'_, AppState>,
+    server: String,
+    line: String,
+) -> UiResult<()> {
+    let entry = state.home().pc()?;
+    Ok(conn::open(&entry, &home::client_name())
+        .await?
+        .console_command(&server, &line)
+        .await?)
+}
+
 /// Pair with a PC. It replaces the previous pairing, which is released first so
 /// that PC accepts a new Mac.
 #[tauri::command]

@@ -5,6 +5,7 @@ import { homePath } from "./format";
 import { ConsolePane } from "./ConsolePane";
 import { FX_CHANNEL } from "./deployLines";
 import { DiffPane } from "./DiffPane";
+import { ResourcesPane } from "./ResourcesPane";
 import { ServerPower, usePower } from "./ServerPower";
 import { SourceControl, type Selection } from "./SourceControl";
 import { runText } from "./state";
@@ -24,6 +25,22 @@ interface Props {
 }
 
 const SPLIT_KEY = "paddock.split";
+const TAB_KEY = "paddock.tab";
+
+type Tab = "code" | "console" | "resources" | "cfg" | "perf" | "settings";
+const TABS: { id: Tab; label: string; later?: boolean }[] = [
+  { id: "code", label: "Code" },
+  { id: "console", label: "Console" },
+  { id: "resources", label: "Ressources" },
+  { id: "cfg", label: "server.cfg", later: true },
+  { id: "perf", label: "Performances", later: true },
+  { id: "settings", label: "Réglages", later: true },
+];
+
+function savedTab(): Tab {
+  const t = localStorage.getItem(TAB_KEY);
+  return TABS.some((x) => x.id === t && !x.later) ? (t as Tab) : "code";
+}
 
 export function ProjectView({ project, compared, pc, server, runs, console, onRefresh, onClearConsole, onRemoved }: Props) {
   const { status, error } = compared;
@@ -32,6 +49,11 @@ export function ProjectView({ project, compared, pc, server, runs, console, onRe
   const [selection, setSelection] = useState<Selection | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: Tone; text: string } | null>(null);
+  const [tab, setTabState] = useState<Tab>(savedTab);
+  const setTab = (t: Tab) => {
+    setTabState(t);
+    localStorage.setItem(TAB_KEY, t);
+  };
   const { powering, power } = usePower(server, setNotice);
   const running = runs[0]?.ok === null;
 
@@ -81,6 +103,23 @@ export function ProjectView({ project, compared, pc, server, runs, console, onRe
 
   const diffVersion = JSON.stringify([git?.changes, status?.localChanges, status?.remoteChanges, status?.live?.id]);
   const bridgeMissing = server?.run === "running" && status !== null && !status.bridgeOnline;
+  const commandBlocked = !pc?.connected
+    ? "PC hors ligne"
+    : !server || server.run !== "running"
+      ? "Serveur arrêté"
+      : status && !status.bridgeOnline
+        ? "paddock-bridge non connecté : redémarrez le serveur une fois"
+        : null;
+  const consoleProps = {
+    lines: console,
+    runs,
+    server,
+    connected: pc?.connected ?? false,
+    onClear: onClearConsole,
+    focus,
+    onFocus: setFocus,
+    project: path,
+  };
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -140,7 +179,44 @@ export function ProjectView({ project, compared, pc, server, runs, console, onRe
         />
       </header>
 
-      <div className="flex min-h-0 flex-1">
+      <nav role="tablist" aria-label="Vues du serveur" className="flex h-9 shrink-0 items-stretch gap-1 border-b border-line px-3">
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            role="tab"
+            aria-selected={tab === t.id}
+            disabled={t.later}
+            title={t.later ? "Dans une prochaine version" : undefined}
+            onClick={() => setTab(t.id)}
+            className={cx(
+              "relative px-2.5 text-sm transition-colors disabled:cursor-default disabled:text-ink-3/60",
+              tab === t.id ? "text-ink after:absolute after:inset-x-2 after:-bottom-px after:h-px after:bg-ink" : "text-ink-2 enabled:hover:text-ink",
+            )}
+          >
+            {t.label}
+          </button>
+        ))}
+      </nav>
+
+      {tab === "console" && (
+        <div className="min-h-0 flex-1">
+          <ConsolePane {...consoleProps} command={{ blocked: commandBlocked }} />
+        </div>
+      )}
+      {tab === "resources" && (
+        <div className="min-h-0 flex-1 @container">
+          <ResourcesPane
+            server={server}
+            connected={pc?.connected ?? false}
+            selected={null}
+            onSelect={(name) => {
+              setFocus(name);
+              if (name) setTab("console");
+            }}
+          />
+        </div>
+      )}
+      <div className={cx("flex min-h-0 flex-1", tab !== "code" && "hidden")}>
         <SourceControl
           project={project}
           status={status}
@@ -159,15 +235,7 @@ export function ProjectView({ project, compared, pc, server, runs, console, onRe
         <Split
           top={<DiffPane path={path} selection={selection} version={diffVersion} onClose={() => setSelection(null)} />}
           bottom={
-            <ConsolePane
-              lines={console}
-              runs={runs}
-              server={server}
-              connected={pc?.connected ?? false}
-              onClear={onClearConsole}
-              focus={focus}
-              onFocus={setFocus}
-            />
+            tab === "code" && <ConsolePane {...consoleProps} />
           }
         />
       </div>

@@ -321,6 +321,10 @@ export const api = {
   resourceAction: (server: string, resource: string, verb: ResourceVerb) =>
     invoke<ResourceResult>("resource_action", { server, resource, verb }),
   serverAction: (server: string, action: ServerAction) => invoke<void>("server_action", { server, action }),
+  consoleCommand: (server: string, line: string) => invoke<void>("console_command", { server, line }),
+  /** Open `file` of `resource` at `line`, in the project's folder on this Mac. */
+  openScript: (project: string, resource: string, file: string, line: number) =>
+    invoke<void>("open_script", { project, resource, file, line }),
   /** The PC this Mac is paired with (one at most). */
   pc: () => invoke<AgentInfo | null>("pc_get"),
   /** Whether the PC answers, and its servers. */

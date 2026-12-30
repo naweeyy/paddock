@@ -3,6 +3,7 @@ mod commands;
 mod console;
 mod deploy;
 mod dto;
+mod editor;
 mod git;
 mod shellenv;
 mod state;
@@ -79,6 +80,8 @@ pub fn run() {
             commands::server_action,
             commands::resource_list,
             commands::resource_action,
+            commands::console_command,
+            editor::open_script,
             commands::open_txadmin,
             commands::agents_discover,
             commands::pc_pair,
