@@ -17,6 +17,7 @@ pub const BUILTIN_EXCLUDES: &[&str] = &[
     "desktop.ini",
     // A project is a whole FXServer data folder: these belong to the PC.
     "/server.cfg",
+    "/server.cfg.bak",
     "/cache/",
     // FXServer's resource key-value store (LevelDB), open while the server runs.
     "/db/",

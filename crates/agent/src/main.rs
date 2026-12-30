@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
@@ -88,9 +88,19 @@ enum Cmd {
     Info,
     /// Forget the paired Mac; a running agent then shows a PIN for a new pairing.
     Unpair,
-    /// Install the paddock-bridge resource in every server (done at each start too)
-    /// and show the lines server.cfg needs.
+    /// Install the paddock-bridge resource in every server and add its block at the
+    /// end of each server.cfg (both done at each start too).
     InstallBridge,
+    /// Set up this PC: create the configuration if needed, add the servers found
+    /// in each folder, install the bridge and start the icon at logon.
+    Setup {
+        /// Folders holding FiveM servers (a server folder, or one sub-folder per server).
+        #[arg(required = true)]
+        folders: Vec<PathBuf>,
+    },
+    /// Undo what setup did: the bridge, its server.cfg block and the start at logon.
+    /// The programs and the configuration are left to the uninstall script.
+    Uninstall,
 }
 
 fn print_server(s: &config::ServerConfig) {
@@ -301,27 +311,51 @@ async fn main() -> anyhow::Result<()> {
         }
         Cmd::InstallBridge => {
             let cfg = AgentConfig::load(&config_dir)?;
-            let ids: Vec<String> = cfg.servers.iter().map(|s| s.id.clone()).collect();
-            let tokens = bridge::load_or_create_tokens(&config_dir, &ids)?;
-            for s in &cfg.servers {
-                let dir = bridge::install(&s.data, cfg.bridge_listen, &tokens[&s.id])?;
-                let state = if bridge::cfg_mentions_bridge(&s.data) {
-                    "server.cfg already starts it"
-                } else {
-                    "add the lines below to its server.cfg"
-                };
-                println!("{}: installed {} ({state})", s.id, dir.display());
+            install_bridges(&config_dir, &cfg)?;
+        }
+        Cmd::Setup { folders } => {
+            let mut cfg = if config_dir.join(config::CONFIG_FILE).exists() {
+                AgentConfig::load(&config_dir)?
+            } else {
+                AgentConfig::new(&config_dir, folders[0].clone(), paddock_core::DEFAULT_PORT)?
+            };
+            for folder in &folders {
+                let added = cfg.add_detected(config::detect(folder));
+                if added.is_empty() {
+                    println!("No new server in {}.", folder.display());
+                }
+                for s in &added {
+                    print_server(s);
+                }
             }
-            println!();
-            println!(
-                "server.cfg needs these lines (txAdmin: Settings → CFG Editor), then restart the server:"
-            );
-            println!();
-            for line in bridge::server_cfg_lines().lines() {
-                println!("    {line}");
+            std::fs::create_dir_all(&config_dir)?;
+            cfg.save(&config_dir)?;
+            tls::load_or_create_identity(&config_dir)?;
+            install_bridges(&config_dir, &cfg)?;
+            if cfg!(windows) {
+                autostart::enable(&autostart::tray_exe()?)?;
             }
-            println!();
-            println!("The console shows \"[paddock-bridge] ready\" once it is connected.");
+        }
+        Cmd::Uninstall => {
+            if let Ok(cfg) = AgentConfig::load(&config_dir) {
+                for s in &cfg.servers {
+                    match bridge::remove_cfg_block(&s.data) {
+                        Ok(true) => println!("{}: block removed from server.cfg", s.id),
+                        Ok(false) => {}
+                        Err(e) => println!("{}: {e:#}", s.id),
+                    }
+                    let dir = bridge::bridge_dir(&s.data);
+                    if dir.is_dir() {
+                        std::fs::remove_dir_all(&dir)?;
+                        if let Some(parent) = dir.parent() {
+                            let _ = std::fs::remove_dir(parent);
+                        }
+                    }
+                }
+            }
+            if cfg!(windows) {
+                autostart::disable()?;
+            }
         }
         Cmd::Unpair => {
             let mut clients = Clients::load(&config_dir)?;
@@ -335,6 +369,24 @@ async fn main() -> anyhow::Result<()> {
                 "The Mac {name} was unpaired. A running `paddock-agent serve` shows a new PIN within a few seconds."
             );
         }
+    }
+    Ok(())
+}
+
+fn install_bridges(config_dir: &Path, cfg: &AgentConfig) -> anyhow::Result<()> {
+    let ids: Vec<String> = cfg.servers.iter().map(|s| s.id.clone()).collect();
+    let tokens = bridge::load_or_create_tokens(config_dir, &ids)?;
+    for s in &cfg.servers {
+        bridge::install(&s.data, cfg.bridge_listen, &tokens[&s.id])?;
+        let cfg_state = match bridge::write_cfg_block(&s.data) {
+            Ok(true) => "block added to server.cfg (copy in server.cfg.bak)".to_string(),
+            Ok(false) => "server.cfg already starts it".to_string(),
+            Err(e) => format!("server.cfg not changed: {e:#}"),
+        };
+        println!("{}: bridge installed, {cfg_state}", s.id);
+    }
+    if !cfg.servers.is_empty() {
+        println!("Restart each server once to load the bridge.");
     }
     Ok(())
 }

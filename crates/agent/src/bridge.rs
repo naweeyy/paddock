@@ -13,6 +13,8 @@ use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use anyhow::Context;
+
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::State;
@@ -159,7 +161,7 @@ pub fn install(
     Ok(dir)
 }
 
-/// Does this server.cfg start the bridge? (read only: paddock never edits it)
+/// Does this server.cfg start the bridge?
 pub fn cfg_mentions_bridge(data: &Path) -> bool {
     std::fs::read_to_string(data.join("server.cfg")).is_ok_and(|t| {
         t.lines().any(|l| {
@@ -169,15 +171,94 @@ pub fn cfg_mentions_bridge(data: &Path) -> bool {
     })
 }
 
-/// The lines to add to server.cfg.
-pub fn server_cfg_lines() -> String {
-    let mut out = format!("ensure {BRIDGE_NAME}\n");
+const CFG_BEGIN: &str = "# paddock: added automatically, do not edit";
+const CFG_END: &str = "# /paddock";
+
+/// What server.cfg needs for the bridge: start it and let it run its commands.
+pub fn cfg_lines() -> Vec<String> {
+    let mut out = vec![format!("ensure {BRIDGE_NAME}")];
     for cmd in ["refresh", "ensure", "restart", "start", "stop"] {
-        out.push_str(&format!(
-            "add_ace resource.{BRIDGE_NAME} command.{cmd} allow\n"
+        out.push(format!(
+            "add_ace resource.{BRIDGE_NAME} command.{cmd} allow"
         ));
     }
     out
+}
+
+/// Add the bridge's lines at the end of server.cfg, between two marker lines, or
+/// bring that block up to date. Nothing else in the file changes, and a copy is
+/// kept as server.cfg.bak before writing. Lines already added by hand count.
+/// Returns whether the file was written.
+pub fn write_cfg_block(data: &Path) -> anyhow::Result<bool> {
+    let (mut lines, eol) = read_cfg(data)?;
+    let wanted = cfg_lines();
+    match block_range(&lines)? {
+        Some((begin, end)) => {
+            if lines[begin + 1..end] == wanted[..] {
+                return Ok(false);
+            }
+            lines.splice(begin + 1..end, wanted);
+        }
+        None => {
+            let active: Vec<&str> = lines.iter().map(|l| l.trim()).collect();
+            if wanted.iter().all(|w| active.contains(&w.as_str())) {
+                return Ok(false);
+            }
+            if lines.last().is_some_and(|l| !l.trim().is_empty()) {
+                lines.push(String::new());
+            }
+            lines.push(CFG_BEGIN.into());
+            lines.extend(wanted);
+            lines.push(CFG_END.into());
+        }
+    }
+    write_cfg(data, &lines, eol)?;
+    Ok(true)
+}
+
+/// Take the block written by [`write_cfg_block`] out of server.cfg, with the
+/// blank line before it. Returns whether the file was written.
+pub fn remove_cfg_block(data: &Path) -> anyhow::Result<bool> {
+    let (mut lines, eol) = read_cfg(data)?;
+    let Some((mut begin, end)) = block_range(&lines)? else {
+        return Ok(false);
+    };
+    if begin > 0 && lines[begin - 1].trim().is_empty() {
+        begin -= 1;
+    }
+    lines.drain(begin..=end);
+    write_cfg(data, &lines, eol)?;
+    Ok(true)
+}
+
+fn read_cfg(data: &Path) -> anyhow::Result<(Vec<String>, &'static str)> {
+    let path = data.join("server.cfg");
+    let text = std::fs::read_to_string(&path)
+        .with_context(|| format!("cannot read {}", path.display()))?;
+    let eol = if text.contains("\r\n") { "\r\n" } else { "\n" };
+    Ok((text.lines().map(str::to_string).collect(), eol))
+}
+
+fn write_cfg(data: &Path, lines: &[String], eol: &str) -> anyhow::Result<()> {
+    let path = data.join("server.cfg");
+    std::fs::copy(&path, data.join("server.cfg.bak"))
+        .with_context(|| format!("cannot back up {}", path.display()))?;
+    let mut text = lines.join(eol);
+    text.push_str(eol);
+    paddock_core::fsutil::write_atomic(&path, text.as_bytes())
+        .with_context(|| format!("cannot write {}", path.display()))
+}
+
+fn block_range(lines: &[String]) -> anyhow::Result<Option<(usize, usize)>> {
+    let Some(begin) = lines.iter().position(|l| l.trim() == CFG_BEGIN) else {
+        return Ok(None);
+    };
+    match lines[begin..].iter().position(|l| l.trim() == CFG_END) {
+        Some(n) => Ok(Some((begin, begin + n))),
+        None => {
+            anyhow::bail!("server.cfg has \"{CFG_BEGIN}\" without \"{CFG_END}\": fix it by hand")
+        }
+    }
 }
 
 impl Bridge {
@@ -475,4 +556,83 @@ pub async fn serve(bridges: Arc<Bridges>, listener: tokio::net::TcpListener) -> 
         .with_state(bridges);
     axum::serve(listener, app).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cfg(dir: &Path) -> String {
+        std::fs::read_to_string(dir.join("server.cfg")).unwrap()
+    }
+
+    #[test]
+    fn cfg_block_is_added_once_at_the_end_and_removed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let original = "endpoint_add_tcp \"0.0.0.0:30120\"\r\nensure qb-core\r\nsv_hostname \"x\"";
+        std::fs::write(d.join("server.cfg"), original).unwrap();
+
+        assert!(write_cfg_block(d).unwrap());
+        let text = cfg(d);
+        assert!(text.starts_with(original));
+        assert!(text.contains(&format!("\r\n\r\n{CFG_BEGIN}\r\nensure {BRIDGE_NAME}\r\n")));
+        assert!(text.ends_with(&format!("{CFG_END}\r\n")));
+        assert!(!text.replace("\r\n", "").contains('\n'));
+        assert_eq!(
+            std::fs::read_to_string(d.join("server.cfg.bak")).unwrap(),
+            original
+        );
+        assert!(cfg_mentions_bridge(d));
+
+        assert!(!write_cfg_block(d).unwrap());
+        assert_eq!(cfg(d).matches(CFG_BEGIN).count(), 1);
+
+        assert!(remove_cfg_block(d).unwrap());
+        assert_eq!(cfg(d), format!("{original}\r\n"));
+        assert!(!remove_cfg_block(d).unwrap());
+    }
+
+    #[test]
+    fn cfg_block_is_brought_up_to_date_in_place() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let text = format!("ensure a\n\n{CFG_BEGIN}\nensure {BRIDGE_NAME}\n{CFG_END}\nensure b\n");
+        std::fs::write(d.join("server.cfg"), &text).unwrap();
+
+        assert!(write_cfg_block(d).unwrap());
+        let mut want = vec!["ensure a".to_string(), String::new(), CFG_BEGIN.into()];
+        want.extend(cfg_lines());
+        want.push(CFG_END.into());
+        want.push("ensure b".into());
+        assert_eq!(cfg(d), want.join("\n") + "\n");
+    }
+
+    #[test]
+    fn cfg_lines_added_by_hand_are_left_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let text = format!("ensure a\n{}\n", cfg_lines().join("\n"));
+        std::fs::write(d.join("server.cfg"), &text).unwrap();
+        assert!(!write_cfg_block(d).unwrap());
+        assert_eq!(cfg(d), text);
+        assert!(!d.join("server.cfg.bak").exists());
+    }
+
+    #[test]
+    fn unfinished_cfg_block_is_not_touched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        let text = format!("ensure a\n{CFG_BEGIN}\nensure b\n");
+        std::fs::write(d.join("server.cfg"), &text).unwrap();
+        assert!(write_cfg_block(d).is_err());
+        assert!(remove_cfg_block(d).is_err());
+        assert_eq!(cfg(d), text);
+    }
+
+    #[test]
+    fn missing_cfg_is_an_error() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert!(write_cfg_block(tmp.path()).is_err());
+    }
 }

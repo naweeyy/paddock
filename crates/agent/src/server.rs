@@ -240,12 +240,18 @@ impl Agent {
         }
         for s in &opts.config.servers {
             store::clean_staging(&s.data);
-            // Keep each server's bridge files current (they are not synced).
-            if s.data.join("resources").is_dir()
-                && let Err(e) =
-                    bridge::install(&s.data, opts.config.bridge_listen, &bridge_tokens[&s.id])
+            if !s.data.join("resources").is_dir() {
+                continue;
+            }
+            if let Err(e) =
+                bridge::install(&s.data, opts.config.bridge_listen, &bridge_tokens[&s.id])
             {
                 warn!(server = %s.id, "cannot install paddock-bridge: {e:#}");
+            }
+            match bridge::write_cfg_block(&s.data) {
+                Ok(true) => info!(server = %s.id, "paddock block added to server.cfg"),
+                Ok(false) => {}
+                Err(e) => warn!(server = %s.id, "cannot update server.cfg: {e:#}"),
             }
         }
         let bridges = Bridges::new(&bridge_tokens);

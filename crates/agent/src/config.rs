@@ -186,12 +186,17 @@ fn same_path(a: &Path, b: &Path) -> bool {
     norm(a) == norm(b)
 }
 
-/// Look for servers in `servers_dir`: each sub-folder with a txAdmin `txData`
-/// gives one server per txAdmin profile, using the data folder that profile
-/// points to. Folders without txAdmin count if they hold a server.cfg.
-pub fn detect(servers_dir: &Path) -> Vec<ServerConfig> {
+/// Look for servers in `dir`: either `dir` is a server folder itself, or each of
+/// its sub-folders may be one. A folder with a txAdmin `txData` gives one server
+/// per txAdmin profile, using the data folder that profile points to. Folders
+/// without txAdmin count if they hold a server.cfg.
+pub fn detect(dir: &Path) -> Vec<ServerConfig> {
+    let own = detect_server(dir);
+    if !own.is_empty() {
+        return own;
+    }
     let mut out = Vec::new();
-    let Ok(entries) = std::fs::read_dir(servers_dir) else {
+    let Ok(entries) = std::fs::read_dir(dir) else {
         return out;
     };
     let mut dirs: Vec<PathBuf> = entries
@@ -205,61 +210,67 @@ pub fn detect(servers_dir: &Path) -> Vec<ServerConfig> {
         .collect();
     dirs.sort();
     for dir in dirs {
-        let folder = dir
-            .file_name()
-            .map(|n| n.to_string_lossy().into_owned())
-            .unwrap_or_default();
-        let fxserver = find_fxserver(&dir);
-        let txdata = dir.join("txData");
-        let mut found_profile = false;
-        if txdata.is_dir() {
-            let mut profiles: Vec<PathBuf> = std::fs::read_dir(&txdata)
-                .into_iter()
-                .flatten()
-                .flatten()
-                .map(|e| e.path())
-                .filter(|p| p.join("config.json").is_file())
-                .collect();
-            profiles.sort();
-            for prof in profiles {
-                let Some(tx) = read_txadmin_profile(&prof.join("config.json")) else {
-                    continue;
-                };
-                let Some(data) = tx.data_path else { continue };
-                let profile = prof
-                    .file_name()
-                    .map(|n| n.to_string_lossy().into_owned())
-                    .unwrap_or_else(default_profile);
-                let mut id = server_id_from(&folder);
-                if profile != "default" {
-                    id = server_id_from(&format!("{folder}-{profile}"));
-                }
+        out.extend(detect_server(&dir));
+    }
+    out
+}
+
+fn detect_server(dir: &Path) -> Vec<ServerConfig> {
+    let mut out = Vec::new();
+    let folder = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let fxserver = find_fxserver(dir);
+    let txdata = dir.join("txData");
+    let mut found_profile = false;
+    if txdata.is_dir() {
+        let mut profiles: Vec<PathBuf> = std::fs::read_dir(&txdata)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.join("config.json").is_file())
+            .collect();
+        profiles.sort();
+        for prof in profiles {
+            let Some(tx) = read_txadmin_profile(&prof.join("config.json")) else {
+                continue;
+            };
+            let Some(data) = tx.data_path else { continue };
+            let profile = prof
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(default_profile);
+            let mut id = server_id_from(&folder);
+            if profile != "default" {
+                id = server_id_from(&format!("{folder}-{profile}"));
+            }
+            out.push(ServerConfig {
+                id,
+                name: tx.server_name.unwrap_or_else(|| folder.clone()),
+                data,
+                fxserver: fxserver.clone(),
+                txdata: Some(txdata.clone()),
+                profile,
+                txadmin_port: None,
+            });
+            found_profile = true;
+        }
+    }
+    if !found_profile {
+        for cand in [dir.to_path_buf(), dir.join("server-data"), dir.join("data")] {
+            if cand.join("server.cfg").is_file() {
                 out.push(ServerConfig {
-                    id,
-                    name: tx.server_name.unwrap_or_else(|| folder.clone()),
-                    data,
+                    id: server_id_from(&folder),
+                    name: folder.clone(),
+                    data: cand,
                     fxserver: fxserver.clone(),
-                    txdata: Some(txdata.clone()),
-                    profile,
+                    txdata: None,
+                    profile: default_profile(),
                     txadmin_port: None,
                 });
-                found_profile = true;
-            }
-        }
-        if !found_profile {
-            for cand in [dir.clone(), dir.join("server-data"), dir.join("data")] {
-                if cand.join("server.cfg").is_file() {
-                    out.push(ServerConfig {
-                        id: server_id_from(&folder),
-                        name: folder.clone(),
-                        data: cand,
-                        fxserver: fxserver.clone(),
-                        txdata: None,
-                        profile: default_profile(),
-                        txadmin_port: None,
-                    });
-                    break;
-                }
+                break;
             }
         }
     }
@@ -399,5 +410,10 @@ mod tests {
         cfg.save(tmp.path()).unwrap();
         let back = AgentConfig::load(tmp.path()).unwrap();
         assert_eq!(back.servers, cfg.servers);
+
+        let own = detect(&k);
+        assert_eq!(own.len(), 1);
+        assert_eq!(own[0].id, "sandbox");
+        assert_eq!(own[0].data, data);
     }
 }
