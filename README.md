@@ -303,10 +303,9 @@ Only one agent can listen on the port: stop `paddock-agent serve` before startin
 
 ## Releases and updates
 
-Work happens on `develop`; `main` only moves by fast-forward to `develop`.
-`scripts/release.sh X.Y.Z` (on a clean `develop`) sets the version (one for the
-whole workspace), commits it on `develop`, fast-forwards `main`, tags `vX.Y.Z`
-on `main` and pushes both branches and the tag. The release workflow then
+Work happens on `main`; only `v*` tags publish a release.
+`scripts/release.sh X.Y.Z` (on a clean `main`) sets the version (one for the
+whole workspace), commits it, tags `vX.Y.Z` and pushes `main` and the tag. The release workflow then
 builds the Mac app (universal) and the Windows agent, signs them with the update
 key and publishes a GitHub release with:
 
