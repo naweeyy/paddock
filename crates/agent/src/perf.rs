@@ -62,7 +62,7 @@ impl Perf {
     fn take_ticks(&self) -> Option<(f32, f32)> {
         let mut st = self.inner.lock().unwrap();
         let t = std::mem::take(&mut st.ticks);
-        (t.count > 0).then(|| ((t.sum / t.count as f64) as f32, t.max as f32))
+        (t.count > 0).then_some(((t.sum / t.count as f64) as f32, t.max as f32))
     }
 
     fn push(&self, sample: PerfSample) {

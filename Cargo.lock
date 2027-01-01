@@ -3248,9 +3248,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.27",
  "tokio",
- "tokio-rustls",
- "toml",
- "tracing",
  "unicode-normalization",
  "walkdir",
 ]

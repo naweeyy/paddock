@@ -19,8 +19,5 @@ spake2 = "0.4.0"
 tempfile = "3.27.0"
 thiserror = "2.0.27"
 tokio = { version = "1.55.1", features = ["full"] }
-tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
-toml = "1.2.3"
-tracing = "0.1.45"
 unicode-normalization = "0.1.26"
 walkdir = "2"
