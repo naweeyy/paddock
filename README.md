@@ -37,6 +37,13 @@ icon in the notification area and at every logon. Restart each server once so
 that it loads the bridge. Running it again updates the programs and keeps the
 configuration.
 
+If fxsync, Paddock's predecessor, is installed, the script stops and removes it
+first: its programs, its start at logon, its `fxsync-bridge` resource and the
+`ensure fxsync-bridge` and `add_ace resource.fxsync-bridge …` lines of its
+servers' `server.cfg` (the previous file is kept as `server.cfg.fxsync.bak`).
+Its settings and history stay in `%APPDATA%\fxsync-agent` and
+`%LOCALAPPDATA%\fxsync-agent`.
+
 On the Mac, in a terminal:
 
 ```
