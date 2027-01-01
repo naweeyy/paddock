@@ -24,7 +24,7 @@ sed -i '' -e "/^\[workspace.package\]/,/^\[/ s/^version = \".*\"/version = \"$VE
 cargo update -q --workspace
 
 git add Cargo.toml Cargo.lock app/package.json app/package-lock.json
-git commit -q -m "chore(release): $TAG"
+git diff --cached --quiet || git commit -q -m "chore(release): $TAG"
 git tag -a "$TAG" -m "Paddock $TAG"
 echo "Tagged $TAG."
 
